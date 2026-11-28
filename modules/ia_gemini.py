@@ -34,21 +34,25 @@ try:
 except Exception:
     genai_types = None
 
-_MODELO_PADRAO = "gemini-3.5-flash"
+_MODELO_PADRAO = "gemini-3.5-flash-lite"
 _MODELOS_RESERVA = (
-    "gemini-3.5-flash",
-    "gemini-flash-latest",
     "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash",
 )
-_TIMEOUT_SEG = 40
+_TIMEOUT_SEG = 20
+_ORCAMENTO_CADEIA_SEG = 35.0
 _COOLDOWN_SEG = 25.0
+_RUIM_COTA_SEG = 3600.0
+_RUIM_SOBRECARGA_SEG = 180.0
 _falha_ate: dict[str, float] = {}
+_modelo_ruim_ate: dict[str, float] = {}
 _modelo_em_uso: str | None = None
 _ultimo_erro_ia: str | None = None
 
 
 class _ModelosIndisponiveis(Exception):
-    """Todos os modelos tentados responderam 404 ou não existem mais."""
+    """Todos os modelos tentados falharam (404, cota, sobrecarga ou rede)."""
 
     def __init__(self, causa: BaseException) -> None:
         self.causa = causa
@@ -213,12 +217,16 @@ def _gerar(
     except _ModelosIndisponiveis as exc:
         saida = _local(fallback)
         saida["erro"] = _erro_publico(exc.causa)
+        saida["pode_tentar"] = _erro_sobrecarga(exc.causa)
         _lembrar_erro(saida["erro"])
         return saida
     except Exception as exc:
-        _marcar_falha(chave_cache)
+        # Cota diária 429: não entra no cooldown curto (só gasta a cota de novo).
+        if not _erro_cota(exc):
+            _marcar_falha(chave_cache)
         saida = _local(fallback)
         saida["erro"] = _erro_publico(exc)
+        saida["pode_tentar"] = _erro_sobrecarga(exc)
         _lembrar_erro(saida["erro"])
         return saida
     texto = (texto or "").strip()
@@ -270,12 +278,15 @@ def _lembrar_erro(mensagem: str) -> None:
     _ultimo_erro_ia = mensagem
 
 
+def limpar_pausas_ia() -> None:
+    """Limpa cooldown curto e marcas de modelo ruim (botão Tentar de novo)."""
+    _falha_ate.clear()
+    _modelo_ruim_ate.clear()
+
+
 def _sequencia_modelos(preferido: str) -> list[str]:
-    nomes: list[str] = []
-    if _modelo_em_uso:
-        nomes.append(_modelo_em_uso)
-    nomes.append(preferido)
-    nomes.extend(_MODELOS_RESERVA)
+    """Preferido do secret, depois reserva. Modelos marcados como ruins vão para o fim."""
+    nomes: list[str] = [preferido, *_MODELOS_RESERVA]
     vistos: set[str] = set()
     ordem: list[str] = []
     for nome in nomes:
@@ -284,27 +295,44 @@ def _sequencia_modelos(preferido: str) -> list[str]:
             continue
         vistos.add(limpo)
         ordem.append(limpo)
-    return ordem
+    agora = time.monotonic()
+    bons: list[str] = []
+    ruins: list[str] = []
+    for nome in ordem:
+        if _modelo_ruim_ate.get(nome, 0.0) > agora:
+            ruins.append(nome)
+        else:
+            bons.append(nome)
+    return bons + ruins
 
 
-def _modelo_indisponivel(exc: BaseException) -> bool:
-    """404, NOT_FOUND ou modelo encerrado para contas novas. Não é pausa de rede."""
+def _codigo_http(exc: BaseException) -> int | str | None:
     codigo = getattr(exc, "code", None)
     if codigo is None:
         codigo = getattr(exc, "status_code", None)
     if codigo is None:
         resposta = getattr(exc, "response", None)
         codigo = getattr(resposta, "status_code", None)
+    return codigo
+
+
+def _texto_erro(exc: BaseException) -> str:
+    partes = [str(exc)]
+    mensagem = getattr(exc, "message", None)
+    if mensagem:
+        partes.append(str(mensagem))
+    return " ".join(partes).lower()
+
+
+def _modelo_indisponivel(exc: BaseException) -> bool:
+    """404, NOT_FOUND ou modelo encerrado para contas novas. Não é pausa de rede."""
+    codigo = _codigo_http(exc)
     if codigo == 404 or codigo == "404":
         return True
     status = str(getattr(exc, "status", "") or "").upper()
     if status == "NOT_FOUND":
         return True
-    partes = [str(exc)]
-    mensagem = getattr(exc, "message", None)
-    if mensagem:
-        partes.append(str(mensagem))
-    texto = " ".join(partes).lower()
+    texto = _texto_erro(exc)
     if "no longer available" in texto:
         return True
     if "not_found" in texto or "not found" in texto:
@@ -314,14 +342,106 @@ def _modelo_indisponivel(exc: BaseException) -> bool:
     return False
 
 
+def _erro_transitorio(exc: BaseException) -> bool:
+    """429/5xx, status de cota/sobrecarga, timeout e falha de rede — tenta o próximo modelo."""
+    if isinstance(exc, concurrent.futures.TimeoutError):
+        return True
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+    modulo = (type(exc).__module__ or "").lower()
+    if "httpx" in modulo or "httpcore" in modulo or "urllib3" in modulo:
+        return True
+    codigo = _codigo_http(exc)
+    try:
+        if int(codigo) in (429, 500, 502, 503, 504):
+            return True
+    except (TypeError, ValueError):
+        pass
+    status = str(getattr(exc, "status", "") or "").upper()
+    if status in {
+        "UNAVAILABLE",
+        "RESOURCE_EXHAUSTED",
+        "DEADLINE_EXCEEDED",
+        "INTERNAL",
+    }:
+        return True
+    texto = _texto_erro(exc)
+    if any(
+        marca in texto
+        for marca in (
+            "resource_exhausted",
+            "unavailable",
+            "deadline_exceeded",
+            "overloaded",
+            "high demand",
+            "timed out",
+            "timeout",
+            "connection",
+        )
+    ):
+        return True
+    if re.search(r"(^|[^0-9])(429|500|502|503|504)([^0-9]|$)", texto):
+        return True
+    return False
+
+
+def _erro_cota(exc: BaseException) -> bool:
+    codigo = _codigo_http(exc)
+    try:
+        if int(codigo) == 429:
+            return True
+    except (TypeError, ValueError):
+        pass
+    status = str(getattr(exc, "status", "") or "").upper()
+    if status == "RESOURCE_EXHAUSTED":
+        return True
+    texto = _texto_erro(exc)
+    return "429" in texto or "resource_exhausted" in texto or "quota" in texto
+
+
+def _erro_sobrecarga(exc: BaseException) -> bool:
+    codigo = _codigo_http(exc)
+    try:
+        if int(codigo) in (503, 504):
+            return True
+    except (TypeError, ValueError):
+        pass
+    status = str(getattr(exc, "status", "") or "").upper()
+    if status == "UNAVAILABLE":
+        return True
+    texto = _texto_erro(exc)
+    return any(
+        marca in texto
+        for marca in ("503", "504", "unavailable", "overloaded", "high demand")
+    )
+
+
+def _marcar_modelo_ruim(modelo: str, erro: BaseException) -> None:
+    if _erro_cota(erro):
+        segundos = _RUIM_COTA_SEG
+    elif _erro_sobrecarga(erro):
+        segundos = _RUIM_SOBRECARGA_SEG
+    elif _modelo_indisponivel(erro):
+        segundos = _RUIM_COTA_SEG
+    else:
+        segundos = _RUIM_SOBRECARGA_SEG
+    _modelo_ruim_ate[modelo] = time.monotonic() + segundos
+
+
 def _texto_com_reserva(prompt: str, preferido: str) -> tuple[str, str]:
     ultimo: BaseException | None = None
-    for modelo in _sequencia_modelos(preferido):
+    modelos = _sequencia_modelos(preferido)
+    timeout = _TIMEOUT_SEG if len(modelos) > 1 else max(_TIMEOUT_SEG, 40)
+    inicio = time.monotonic()
+    for modelo in modelos:
+        if time.monotonic() - inicio >= _ORCAMENTO_CADEIA_SEG:
+            break
         try:
-            texto = _chamar_modelo(prompt, modelo)
+            texto = _chamar_modelo(prompt, modelo, timeout=timeout)
         except Exception as exc:
-            if _modelo_indisponivel(exc):
+            if _modelo_indisponivel(exc) or _erro_transitorio(exc):
                 ultimo = exc
+                _marcar_modelo_ruim(modelo, exc)
                 continue
             raise
         return texto or "", modelo
@@ -330,11 +450,12 @@ def _texto_com_reserva(prompt: str, preferido: str) -> tuple[str, str]:
     raise _ModelosIndisponiveis(ultimo)
 
 
-def _chamar_modelo(prompt: str, modelo: str) -> str:
+def _chamar_modelo(prompt: str, modelo: str, *, timeout: float | None = None) -> str:
+    limite = float(timeout if timeout is not None else _TIMEOUT_SEG)
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
-        futuro = pool.submit(_pedir_texto, prompt, modelo)
-        return futuro.result(timeout=_TIMEOUT_SEG)
+        futuro = pool.submit(_pedir_texto, prompt, modelo, timeout=limite)
+        return futuro.result(timeout=limite)
     finally:
         try:
             pool.shutdown(wait=False, cancel_futures=True)
@@ -342,13 +463,39 @@ def _chamar_modelo(prompt: str, modelo: str) -> str:
             pool.shutdown(wait=False)
 
 
-def _pedir_texto(prompt: str, modelo: str) -> str:
+def _http_options(timeout_seg: float) -> Any:
+    if genai_types is None:
+        return None
+    timeout_ms = int(timeout_seg * 1000)
+    # Desliga retry interno para o fallback controlar a cadeia.
+    tentativas: list[dict[str, Any]] = [{"timeout": timeout_ms, "retry_options": None}]
+    if hasattr(genai_types, "HttpRetryOptions"):
+        try:
+            tentativas.append(
+                {
+                    "timeout": timeout_ms,
+                    "retry_options": genai_types.HttpRetryOptions(attempts=1),
+                }
+            )
+        except TypeError:
+            pass
+    tentativas.append({"timeout": timeout_ms})
+    for kwargs in tentativas:
+        try:
+            return genai_types.HttpOptions(**kwargs)
+        except TypeError:
+            continue
+    return None
+
+
+def _pedir_texto(prompt: str, modelo: str, *, timeout: float | None = None) -> str:
     if genai is None:
         raise RuntimeError("sdk ausente")
     chave = _chave()
+    limite = float(timeout if timeout is not None else _TIMEOUT_SEG)
+    opcoes = _http_options(limite)
     try:
-        opcoes = genai_types.HttpOptions(timeout=_TIMEOUT_SEG * 1000) if genai_types else None
-        cliente = genai.Client(api_key=chave, http_options=opcoes)
+        cliente = genai.Client(api_key=chave, http_options=opcoes) if opcoes is not None else genai.Client(api_key=chave)
     except TypeError:
         cliente = genai.Client(api_key=chave)
     resposta = cliente.models.generate_content(model=modelo, contents=prompt)
@@ -381,12 +528,19 @@ def _marcar_falha(chave: str) -> None:
 
 
 def _erro_publico(exc: BaseException) -> str:
-    texto = f"{getattr(exc, 'status', '')} {getattr(exc, 'code', '')} {exc}".lower()
-    if any(marca in texto for marca in ("503", "429", "unavailable", "resource_exhausted", "overloaded", "high demand")):
-        return "A IA está sobrecarregada agora, tente de novo em alguns minutos."
-    if any(marca in texto for marca in ("404", "not_found", "not found", "no longer available")):
-        return "Esse modelo de IA não está disponível agora. Tente de novo em alguns minutos."
-    if any(marca in texto for marca in ("timeout", "timed out", "deadline")):
+    if _erro_cota(exc):
+        return (
+            "A cota gratuita do dia acabou. Estamos usando o texto local; "
+            "a IA volta amanhã ou com outra chave."
+        )
+    if _erro_sobrecarga(exc):
+        return "O Google está sobrecarregado agora. Tente de novo em instantes."
+    if _modelo_indisponivel(exc):
+        return "Esse modelo de IA foi encerrado. Tentamos outro automaticamente."
+    if any(
+        marca in _texto_erro(exc)
+        for marca in ("timeout", "timed out", "deadline")
+    ) or isinstance(exc, (concurrent.futures.TimeoutError, TimeoutError)):
         return "A IA demorou demais para responder. Tente de novo em alguns minutos."
     return "A IA não respondeu agora. Tente de novo em alguns minutos."
 
