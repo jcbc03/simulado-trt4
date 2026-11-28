@@ -162,11 +162,14 @@ def insights_desempenho(
         for item in disc:
             if "tempo_medio" in item:
                 item["tempo_medio_fmt"] = format_tempo(item["tempo_medio"])
+                del item["tempo_medio"]  # remove o numérico (segundos) para evitar confusão
         for item in crit:
             if "tempo_medio" in item:
                 item["tempo_medio_fmt"] = format_tempo(item["tempo_medio"])
+                del item["tempo_medio"]  # remove o numérico (segundos) para evitar confusão
         if "tempo_medio" in resumo_limpo:
             resumo_limpo["tempo_medio_fmt"] = format_tempo(resumo_limpo["tempo_medio"])
+            del resumo_limpo["tempo_medio"]  # remove o numérico (segundos) para evitar confusão
         fallback = _fallback_insights(resumo_limpo, disc, crit)
         payload = {"resumo": resumo_limpo, "por_disciplina": disc[:8], "criticos": crit[:6]}
         prompt = (

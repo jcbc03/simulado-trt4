@@ -258,7 +258,11 @@ def persistir_estado(sess, escolha, marcar) -> None:
     marcar_revisao(sess, marcar)
 
 
-bootstrap()
+# Bootstrap só roda uma vez por sessão (evita init_db/garantir_master repetidos)
+if "_bootstrapped" not in st.session_state:
+    bootstrap()
+    st.session_state["_bootstrapped"] = True
+
 load_css()
 
 if "tema" not in st.session_state:

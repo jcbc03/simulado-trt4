@@ -95,18 +95,50 @@ def top_criticos(df: pd.DataFrame, n: int = 10) -> pd.DataFrame:
 def _style_fig(fig, template: str = "plotly_white", colors: dict | None = None):
     c = colors or {}
     font_color = c.get("font", "#152033")
+    grid_color = c.get("grid", "rgba(0,0,0,0.1)")
+
+    # Estilo base para todos os gráficos
     fig.update_layout(
         template=template,
         paper_bgcolor=c.get("paper", "rgba(0,0,0,0)"),
         plot_bgcolor=c.get("plot", "rgba(0,0,0,0)"),
         font=dict(color=font_color, family="Instrument Sans, Segoe UI, sans-serif"),
-        title=dict(font=dict(color=font_color)),
+        title=dict(font=dict(color=font_color, size=16)),
         margin=dict(l=40, r=24, t=56, b=40),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, font=dict(color=font_color)),
     )
+
+    # Estilo dos eixos (cartesianos)
     if c.get("grid"):
-        fig.update_xaxes(gridcolor=c["grid"], zerolinecolor=c["grid"])
-        fig.update_yaxes(gridcolor=c["grid"], zerolinecolor=c["grid"])
+        fig.update_xaxes(
+            gridcolor=grid_color,
+            zerolinecolor=grid_color,
+            tickfont=dict(color=font_color),
+            titlefont=dict(color=font_color),
+        )
+        fig.update_yaxes(
+            gridcolor=grid_color,
+            zerolinecolor=grid_color,
+            tickfont=dict(color=font_color),
+            titlefont=dict(color=font_color),
+        )
+
+    # Estilo para gráficos polares (radar)
+    fig.update_layout(
+        polar=dict(
+            radialaxis=dict(
+                gridcolor=grid_color,
+                tickfont=dict(color=font_color),
+                showticklabels=True,
+            ),
+            angularaxis=dict(
+                gridcolor=grid_color,
+                tickfont=dict(color=font_color),
+            ),
+            bgcolor="rgba(0,0,0,0)",
+        )
+    )
+
     return fig
 
 
@@ -153,10 +185,8 @@ def fig_radar_disciplinas(df: pd.DataFrame, template: str = "plotly_white", colo
     )
     fig.update_layout(
         polar=dict(
-            bgcolor="rgba(0,0,0,0)",
-            radialaxis=dict(visible=True, range=[0, 100], gridcolor=(colors or {}).get("grid")),
+            radialaxis=dict(visible=True, range=[0, 100]),
             angularaxis=dict(
-                gridcolor=(colors or {}).get("grid"),
                 categoryarray=nomes or None,
                 categoryorder="array" if nomes else "trace",
             ),
