@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
-from modules.db import connect
+from modules.db import read_sql
 
 
 def carregar_historico(db_path=None, usuario_id: int | None = None) -> pd.DataFrame:
@@ -20,22 +20,17 @@ def carregar_historico(db_path=None, usuario_id: int | None = None) -> pd.DataFr
         params_list.append(int(usuario_id))
     filtro = "WHERE " + " AND ".join(filtros)
     params = tuple(params_list)
-    with connect(db_path) as conn:
-        df = pd.read_sql_query(
-            f"""
-            SELECT h.id, h.id_questao, h.resposta_usuario, h.correta, h.tempo_segundos,
-                   h.data_hora, h.sessao_id, h.modo, h.usuario_id,
-                   q.disciplina, q.topico, q.subtopico, q.peso, q.ano, q.dificuldade,
-                   q.tempo_medio_esperado
-            FROM historico h
-            JOIN questoes q ON q.id = h.id_questao
-            {filtro}
-            ORDER BY h.data_hora DESC
-            """,
-            conn,
-            params=params,
-        )
-    return df
+    sql = f"""
+        SELECT h.id, h.id_questao, h.resposta_usuario, h.correta, h.tempo_segundos,
+               h.data_hora, h.sessao_id, h.modo, h.usuario_id,
+               q.disciplina, q.topico, q.subtopico, q.peso, q.ano, q.dificuldade,
+               q.tempo_medio_esperado
+        FROM historico h
+        JOIN questoes q ON q.id = h.id_questao
+        {filtro}
+        ORDER BY h.data_hora DESC
+        """
+    return read_sql(sql, params, db_path)
 
 
 def resumo_geral(df: pd.DataFrame) -> dict[str, Any]:

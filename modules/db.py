@@ -406,6 +406,11 @@ def _migrar(conn: Any) -> None:
             "CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico(usuario_id)"
         )
 
+    if "questoes" in tabelas:
+        cols = _colunas_safe(conn, "questoes")
+        if "cargo" not in cols:
+            conn.execute("ALTER TABLE questoes ADD COLUMN cargo TEXT DEFAULT ''")
+
     if "usuarios" in tabelas:
         cols = _colunas_safe(conn, "usuarios")
         if "pergunta_seguranca" not in cols:
@@ -460,6 +465,10 @@ def _migrar_sqlite(conn: Any) -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico(usuario_id)"
         )
+    if "questoes" in tabelas:
+        cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(questoes)").fetchall()}
+        if "cargo" not in cols:
+            conn.execute("ALTER TABLE questoes ADD COLUMN cargo TEXT DEFAULT ''")
     if "usuarios" in tabelas:
         cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(usuarios)").fetchall()}
         if "pergunta_seguranca" not in cols:

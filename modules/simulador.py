@@ -133,6 +133,13 @@ def _cargo_where(cargo_alvo: str | None) -> tuple[str, tuple]:
     return "1=1", ()
 
 
+def _cargo_where_q(cargo_alvo: str | None) -> tuple[str, tuple]:
+    """Retorna cláusula WHERE com prefixo q. para a tabela questoes."""
+    if cargo_alvo:
+        return "q.cargo = ?", (cargo_alvo,)
+    return "1=1", ()
+
+
 def criar_sessao(
     modo: str = "completo",
     *,
@@ -178,16 +185,17 @@ def criar_sessao(
         elif modo == "erros":
             filtro_usuario = "AND h.usuario_id = ?" if usuario_id is not None else ""
             params: tuple = (usuario_id,) if usuario_id is not None else ()
+            cargo_where_q, cargo_params_q = _cargo_where_q(cargo_alvo)
             rows = conn.execute(
                 f"""
                 SELECT q.* FROM questoes q
                 JOIN historico h ON h.id_questao = q.id
-                WHERE h.correta = 0 {filtro_usuario} AND q.{cargo_where}
+                WHERE h.correta = 0 {filtro_usuario} AND {cargo_where_q}
                 GROUP BY q.id
                 ORDER BY COUNT(*) DESC, MAX(h.data_hora) DESC
                 LIMIT 30
                 """,
-                params + cargo_params,
+                params + cargo_params_q,
             ).fetchall()
             if not rows:
                 rows = _amostrar(conn, f"1=1 AND {cargo_where}", cargo_params, 15)

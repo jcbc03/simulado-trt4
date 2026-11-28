@@ -205,21 +205,12 @@ def _diagnostico() -> None:
     if not usando_postgres():
         st.warning("Migração só disponível quando usando PostgreSQL (DATABASE_URL configurado).")
     else:
-        st.caption(
-            "Migra usuários e histórico do banco SQLite local (data/trt4.db) para o PostgreSQL. "
-            "Não apaga dados já existentes no PostgreSQL."
+        st.info(
+            "A migração de usuários/histórico do SQLite para PostgreSQL está em desenvolvimento. "
+            "O botão foi desabilitado para evitar corrupção de dados. "
+            "Quando estiver disponível, preservará IDs e relacionamentos corretamente."
         )
-        if st.button("Executar migração", type="primary"):
-            try:
-                with st.spinner("Migrando dados..."):
-                    resultado = migrar_sqlite_para_postgres()
-                st.success(
-                    f"Migração concluída: {resultado['usuarios']} usuários e "
-                    f"{resultado['historico']} registros de histórico migrados."
-                )
-                st.rerun()
-            except Exception as e:
-                st.error(f"Erro na migração: {e}")
+        st.button("Executar migração", disabled=True)
 
     st.subheader("Inteligência artificial")
     render_status_ia()
