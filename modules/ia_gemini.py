@@ -144,7 +144,7 @@ def insights_desempenho(
         disc = _recortar_linhas(por_disciplina, ("disciplina", "pct_acerto", "tempo_medio", "total"))
         crit = _recortar_linhas(
             criticos,
-            ("disciplina", "topico", "pct_acerto", "tempo_medio", "score_critico"),
+            ("disciplina", "topico", "pct_acerto", "tempo_medio", "score_critico", "total"),
         )
         fallback = _fallback_insights(resumo_limpo, disc, crit)
         payload = {"resumo": resumo_limpo, "por_disciplina": disc[:8], "criticos": crit[:6]}
@@ -529,14 +529,16 @@ def _fallback_insights(
             f"com tempo médio de {resumo.get('tempo_medio', 0)} s."
         )
     ]
-    if criticos:
-        c = criticos[0]
+    criticos_reais = [c for c in criticos if int(c.get("total") or 0) > 0]
+    if criticos_reais:
+        c = criticos_reais[0]
         partes.append(
             f"Maior gargalo: {c.get('disciplina')} / {c.get('topico')} "
             f"({c.get('pct_acerto')}% de acerto, {c.get('tempo_medio')} s)."
         )
-    if disciplinas:
-        pior = min(disciplinas, key=lambda linha: float(linha.get("pct_acerto") or 0))
+    com_tentativa = [linha for linha in disciplinas if int(linha.get("total") or 0) > 0]
+    if com_tentativa:
+        pior = min(com_tentativa, key=lambda linha: float(linha.get("pct_acerto") or 0))
         partes.append(
             f"Disciplina mais fraca nesta amostra: {pior.get('disciplina')} "
             f"({pior.get('pct_acerto')}%)."

@@ -1,7 +1,8 @@
 """Tela de perfil: dados da conta, troca de senha e pergunta de segurança."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import streamlit as st
 
@@ -17,8 +18,13 @@ def _formatar_data(iso: str | None, com_hora: bool = False) -> str:
         dt = datetime.fromisoformat(iso)
     except ValueError:
         return iso
-    if dt.tzinfo is not None:
-        dt = dt.astimezone()
+    try:
+        zona = ZoneInfo("America/Sao_Paulo")
+    except Exception:
+        zona = timezone(timedelta(hours=-3))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    dt = dt.astimezone(zona)
     return dt.strftime("%d/%m/%Y %H:%M") if com_hora else dt.strftime("%d/%m/%Y")
 
 

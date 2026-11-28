@@ -115,7 +115,16 @@ def _style_fig(fig, template: str = "plotly_white", colors: dict | None = None):
 
 def fig_radar_disciplinas(df: pd.DataFrame, template: str = "plotly_white", colors: dict | None = None):
     g = por_disciplina(df)
-    if g.empty:
+    try:
+        from modules.simulador import listar_disciplinas
+
+        nomes = listar_disciplinas()
+    except Exception:
+        nomes = []
+    if nomes:
+        base = pd.DataFrame({"disciplina": nomes})
+        g = base.merge(g, on="disciplina", how="left")
+    if g.empty or g["pct_acerto"].notna().sum() == 0:
         fig = go.Figure()
         fig.update_layout(title="Sem dados ainda")
         return _style_fig(fig, template, colors)
@@ -126,28 +135,34 @@ def fig_radar_disciplinas(df: pd.DataFrame, template: str = "plotly_white", colo
             r=g["pct_acerto"],
             theta=g["disciplina"],
             fill="toself",
-            name="% acerto",
+            name="% de acerto",
             line=dict(color=accent),
             fillcolor="rgba(196,163,90,0.25)",
+            connectgaps=False,
         )
     )
+    tempo = g["tempo_medio"]
+    tempo_max = float(tempo.max()) if tempo.notna().any() else 0
     fig.add_trace(
         go.Scatterpolar(
-            r=(g["tempo_medio"] / g["tempo_medio"].max() * 100).round(1)
-            if g["tempo_medio"].max()
-            else g["tempo_medio"],
+            r=(tempo / tempo_max * 100).round(1) if tempo_max else tempo,
             theta=g["disciplina"],
             fill="toself",
-            name="tempo relativo",
+            name="tempo (quanto maior, mais lento)",
             line=dict(color="#6e90a8"),
             fillcolor="rgba(110,144,168,0.18)",
+            connectgaps=False,
         )
     )
     fig.update_layout(
         polar=dict(
             bgcolor="rgba(0,0,0,0)",
             radialaxis=dict(visible=True, range=[0, 100], gridcolor=(colors or {}).get("grid")),
-            angularaxis=dict(gridcolor=(colors or {}).get("grid")),
+            angularaxis=dict(
+                gridcolor=(colors or {}).get("grid"),
+                categoryarray=nomes or None,
+                categoryorder="array" if nomes else "trace",
+            ),
         ),
         title="Mapa de desempenho por disciplina",
     )

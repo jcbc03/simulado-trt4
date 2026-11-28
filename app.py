@@ -217,6 +217,32 @@ def painel_cronometro() -> None:
     )
 
 
+def _tabela_resultado(detalhe: list) -> pd.DataFrame:
+    linhas = []
+    for item in detalhe or []:
+        resposta = item.get("resposta")
+        em_branco = not (isinstance(resposta, str) and resposta.strip())
+        if item.get("correta") and not em_branco:
+            acertou = "Sim"
+        elif em_branco:
+            acertou = "Em branco"
+        else:
+            acertou = "Não"
+        linhas.append(
+            {
+                "Questão": item.get("id"),
+                "Disciplina": item.get("disciplina"),
+                "Tópico": item.get("topico"),
+                "Resposta": "—" if em_branco else str(resposta).strip(),
+                "Gabarito": item.get("gabarito") or "—",
+                "Acertou": acertou,
+                "Tempo": format_tempo(float(item.get("tempo") or 0)),
+                "Peso": item.get("peso"),
+            }
+        )
+    return pd.DataFrame(linhas)
+
+
 def persistir_estado(sess, escolha, marcar) -> None:
     """Grava resposta/tempo só quando há seleção explícita; mantém em branco caso contrário."""
     if isinstance(escolha, str) and escolha:
@@ -471,7 +497,7 @@ elif pagina == "Simulado":
                 f"{resultado['total'] - resultado['respondidas']} questão(ões) em branco — "
                 "contam como erro no resultado."
             )
-        det = pd.DataFrame(resultado["detalhe"])
+        det = _tabela_resultado(resultado["detalhe"])
         st.dataframe(det, width=W, hide_index=True)
         render_feedback_resultado(resultado.get("detalhe") or [])
         if not det.empty:
@@ -514,7 +540,11 @@ elif pagina == "Plano de estudo":
     if not pri.empty and "disciplina" in pri.columns:
         foco = pri.iloc[0]
         st.subheader("Sugestão de questões para hoje")
-        sug = sugerir_questoes(foco.get("disciplina"), foco.get("topico"), n=8)
+        sug = sugerir_questoes(
+            foco.get("disciplina"),
+            foco.get("topico"),
+            n=int(plano.get("questoes_por_dia") or 20),
+        )
         st.dataframe(sug, width=W, hide_index=True)
 
 elif pagina == "Banco de questões":

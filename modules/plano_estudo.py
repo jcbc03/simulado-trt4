@@ -40,15 +40,23 @@ def gerar_plano(df: pd.DataFrame, dias: int = 14, questoes_por_dia: int = 20) ->
         trilhas = []
         for _, row in criticos.iterrows():
             trilha = "básico" if row["pct_acerto"] < 50 else ("intermediário" if row["pct_acerto"] < 75 else "avançado")
+            tempo = float(row["tempo_medio"] or 0)
+            total = int(row["total"] or 0)
+            if total <= 0 or tempo <= 0:
+                motivo = "ainda sem tentativas neste tópico"
+            elif float(row["score_critico"] or 0) >= 40 and float(row["pct_acerto"] or 0) < 50:
+                motivo = "baixo acerto e tempo alto"
+            else:
+                motivo = "desempenho irregular"
             trilhas.append(
                 {
                     "disciplina": row["disciplina"],
                     "topico": row["topico"],
                     "trilha": trilha,
                     "pct_acerto": float(row["pct_acerto"]),
-                    "tempo_medio": float(row["tempo_medio"]),
+                    "tempo_medio": tempo,
                     "score_critico": float(row["score_critico"]),
-                    "motivo": "baixo acerto + tempo elevado" if row["score_critico"] >= 40 else "desempenho irregular",
+                    "motivo": motivo,
                 }
             )
 
@@ -81,6 +89,7 @@ def gerar_plano(df: pd.DataFrame, dias: int = 14, questoes_por_dia: int = 20) ->
         "resumo": resumo,
         "prioridades": trilhas[:10],
         "calendario": calendario,
+        "questoes_por_dia": questoes_por_dia,
         "orientacao": (
             "Priorize tópicos com baixo acerto e alto tempo. "
             "No simulado completo, gerais peso 1 e específicas peso 2."
@@ -88,26 +97,47 @@ def gerar_plano(df: pd.DataFrame, dias: int = 14, questoes_por_dia: int = 20) ->
     }
 
 
-def sugerir_questoes(disciplina: str | None = None, topico: str | None = None, n: int = 10, db_path=None) -> list[dict]:
-    clauses = ["1=1"]
-    params: list[Any] = []
-    if disciplina:
-        clauses.append("disciplina = ?")
-        params.append(disciplina)
-    if topico:
-        clauses.append("topico = ?")
-        params.append(topico)
-    sql = f"""
-        SELECT id, enunciado, disciplina, topico, dificuldade, ano, peso
-        FROM questoes
-        WHERE {' AND '.join(clauses)}
-        ORDER BY RANDOM()
-        LIMIT ?
-    """
-    params.append(n)
-    with connect(db_path) as conn:
-        rows = conn.execute(sql, tuple(params)).fetchall()
-    return [dict(r) for r in rows]
+def sugerir_questoes(disciplina: str | None = None, topico: str | None = None, n: int = 20, db_path=None) -> list[dict]:
+    """Completa até n questões: primeiro o tópico, depois a disciplina, depois o banco."""
+
+    def _buscar(where: str, params: list, limite: int, excluir: set[int]) -> list:
+        if limite <= 0:
+            return []
+        sql = f"""
+            SELECT id, enunciado, disciplina, topico, dificuldade, ano, peso
+            FROM questoes
+            WHERE {where}
+            ORDER BY RANDOM()
+            LIMIT ?
+        """
+        with connect(db_path) as conn:
+            rows = conn.execute(sql, tuple(params + [limite + len(excluir)])).fetchall()
+        saida = []
+        for row in rows:
+            if int(row["id"]) in excluir:
+                continue
+            saida.append(dict(row))
+            if len(saida) >= limite:
+                break
+        return saida
+
+    achados: list[dict] = []
+    vistos: set[int] = set()
+
+    def _juntar(rows: list) -> None:
+        for row in rows:
+            if len(achados) >= n:
+                return
+            achados.append(row)
+            vistos.add(int(row["id"]))
+
+    if disciplina and topico:
+        _juntar(_buscar("disciplina = ? AND topico = ?", [disciplina, topico], n, vistos))
+    if disciplina and len(achados) < n:
+        _juntar(_buscar("disciplina = ?", [disciplina], n - len(achados), vistos))
+    if len(achados) < n:
+        _juntar(_buscar("1=1", [], n - len(achados), vistos))
+    return achados[:n]
 
 
 def plano_para_dataframe(plano: dict[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame]:
