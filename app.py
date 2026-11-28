@@ -323,6 +323,20 @@ with st.sidebar:
     if pagina != st.query_params.get("pagina"):
         st.query_params["pagina"] = pagina
         st.session_state["_pagina_url"] = pagina
+    if st.session_state.get("_fechou_sidebar") != pagina:
+        st.session_state["_fechou_sidebar"] = pagina
+        components.html(
+            """
+            <script>
+            const w = window.parent;
+            if (w.innerWidth < 900) {
+              const btn = w.document.querySelector('[data-testid="stSidebarCollapseButton"]');
+              if (btn) btn.click();
+            }
+            </script>
+            """,
+            height=0,
+        )
     st.divider()
     render_status_ia()
     st.metric("Questões no banco", count_questoes())
@@ -389,7 +403,7 @@ if pagina == "Dashboard":
     if crit.empty:
         st.info("Faça um simulado para gerar o mapa de pontos fortes e fracos.")
     else:
-        st.dataframe(preparar_tabela(crit), width=W, hide_index=True)
+        st.dataframe(preparar_tabela(crit), width=W, hide_index=True, height=320)
 
 elif pagina == "Simulado":
     with st.expander(
@@ -453,11 +467,10 @@ elif pagina == "Simulado":
         st.progress((sess.indice + 1) / total, text=f"Questão {sess.indice + 1} de {total} · {respondidas} respondidas")
         painel_cronometro()
 
-        cols = st.columns(4)
-        cols[0].write(f"**Disciplina:** {q.disciplina}")
-        cols[1].write(f"**Tópico:** {q.topico}")
-        cols[2].write(f"**Peso:** {q.peso}")
-        cols[3].write(f"**Ano:** {q.ano or '—'} · {banca_visivel(q.banca)}")
+        st.caption(
+            f"{q.disciplina} · {q.topico} · peso {q.peso} · "
+            f"ano {q.ano or '—'} · {banca_visivel(q.banca)}"
+        )
 
         st.markdown(f'<div class="questao-box">{q.enunciado}</div>', unsafe_allow_html=True)
         labels = list(q.alternativas.keys())
@@ -476,23 +489,28 @@ elif pagina == "Simulado":
         )
 
         st.caption("Navegação rápida (● respondida · ◆ revisão · ○ em branco)")
-        nav_cols = st.columns(min(15, total))
-        for i, qq in enumerate(sess.questoes):
-            col = nav_cols[i % len(nav_cols)]
-            if qq.marcada_revisao:
-                label = f"◆{i+1}"
-            elif qq.resposta:
-                label = f"●{i+1}"
-            else:
-                label = f"○{i+1}"
-            if col.button(label, key=f"nav_{sess.sessao_id}_{i}"):
-                flush_tempo()
-                persistir_estado(sess, escolha, marcar)
-                navegar(sess, i)
-                start_timer()
-                st.rerun()
+        por_linha = 6
+        for inicio in range(0, total, por_linha):
+            nav_cols = st.columns(por_linha)
+            for offset in range(por_linha):
+                i = inicio + offset
+                if i >= total:
+                    break
+                qq = sess.questoes[i]
+                if qq.marcada_revisao:
+                    label = f"◆{i+1}"
+                elif qq.resposta:
+                    label = f"●{i+1}"
+                else:
+                    label = f"○{i+1}"
+                if nav_cols[offset].button(label, key=f"nav_{sess.sessao_id}_{i}"):
+                    flush_tempo()
+                    persistir_estado(sess, escolha, marcar)
+                    navegar(sess, i)
+                    start_timer()
+                    st.rerun()
 
-        b1, b2, b3, b4, b5 = st.columns(5)
+        b1, b2 = st.columns(2)
         if b1.button("⟵ Anterior"):
             flush_tempo()
             persistir_estado(sess, escolha, marcar)
@@ -505,14 +523,15 @@ elif pagina == "Simulado":
             proxima(sess)
             start_timer()
             st.rerun()
-        destino = b3.number_input("Ir para", min_value=1, max_value=total, value=sess.indice + 1)
-        if b4.button("Ir"):
+        c_ir, c_num, c_fim = st.columns([1, 1, 2])
+        destino = c_num.number_input("Ir para", min_value=1, max_value=total, value=sess.indice + 1)
+        if c_ir.button("Ir"):
             flush_tempo()
             persistir_estado(sess, escolha, marcar)
             navegar(sess, int(destino) - 1)
             start_timer()
             st.rerun()
-        if b5.button("Finalizar e ver gabarito", type="primary"):
+        if c_fim.button("Finalizar e ver gabarito", type="primary"):
             flush_tempo()
             persistir_estado(sess, escolha, marcar)
             brancos = sum(1 for qq in sess.questoes if not qq.resposta)
@@ -545,7 +564,7 @@ elif pagina == "Simulado":
             faltam = resultado["total"] - resultado["respondidas"]
             st.warning(f"{n_em_branco(faltam)} — contam como erro no resultado.")
         det = _tabela_resultado(resultado["detalhe"])
-        st.dataframe(det, width=W, hide_index=True)
+        st.dataframe(det, width=W, hide_index=True, height=320)
         render_feedback_resultado(resultado.get("detalhe") or [])
         if not det.empty:
             st.plotly_chart(
@@ -571,9 +590,9 @@ elif pagina == "Análise":
         st.plotly_chart(fig_radar_disciplinas(hist, template, tc), width=W, key="analise_radar")
         st.plotly_chart(fig_tempo_vs_acerto(hist, template, tc), width=W, key="analise_scatter")
         st.subheader("Desempenho por disciplina")
-        st.dataframe(preparar_tabela(por_disciplina(hist)), width=W, hide_index=True)
+        st.dataframe(preparar_tabela(por_disciplina(hist)), width=W, hide_index=True, height=320)
         st.subheader("Tópicos mais críticos")
-        st.dataframe(preparar_tabela(top_criticos(hist, 10)), width=W, hide_index=True)
+        st.dataframe(preparar_tabela(top_criticos(hist, 10)), width=W, hide_index=True, height=320)
 
 elif pagina == "Plano de estudo":
     plano = gerar_plano(hist, dias=14, questoes_por_dia=20)
@@ -582,9 +601,9 @@ elif pagina == "Plano de estudo":
     render_enriquecer_plano(plano)
     pri, cal = plano_para_dataframe(plano)
     st.subheader("Prioridades")
-    st.dataframe(preparar_tabela(pri), width=W, hide_index=True)
-    st.subheader("Calendário (14 dias) + revisão espaçada")
-    st.dataframe(preparar_tabela(cal), width=W, hide_index=True)
+    st.dataframe(preparar_tabela(pri), width=W, hide_index=True, height=320)
+    st.subheader("Calendário de 14 dias")
+    st.dataframe(preparar_tabela(cal), width=W, hide_index=True, height=320)
     if not pri.empty and "disciplina" in pri.columns:
         foco = pri.iloc[0]
         st.subheader("Sugestão de questões para hoje")
@@ -593,7 +612,7 @@ elif pagina == "Plano de estudo":
             foco.get("topico"),
             n=int(plano.get("questoes_por_dia") or 20),
         )
-        st.dataframe(preparar_tabela(pd.DataFrame(sug)), width=W, hide_index=True)
+        st.dataframe(preparar_tabela(pd.DataFrame(sug)), width=W, hide_index=True, height=320)
 
 elif pagina == "Banco de questões":
     if admin:
