@@ -243,25 +243,26 @@ def finalizar(sessao: SessaoSimulado, db_path=None) -> dict[str, Any]:
                 acertos += 1
                 pontos += q.peso
             pontos_max += q.peso
-            tempo_total += q.tempo_segundos
-            conn.execute(
-                """
-                INSERT INTO historico (
-                    id_questao, resposta_usuario, correta, tempo_segundos,
-                    data_hora, sessao_id, modo, usuario_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    q.id,
-                    q.resposta,
-                    correta,
-                    round(q.tempo_segundos, 2),
-                    agora,
-                    sessao.sessao_id,
-                    sessao.modo,
-                    sessao.usuario_id,
-                ),
-            )
+            if q.resposta:
+                tempo_total += q.tempo_segundos
+                conn.execute(
+                    """
+                    INSERT INTO historico (
+                        id_questao, resposta_usuario, correta, tempo_segundos,
+                        data_hora, sessao_id, modo, usuario_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        q.id,
+                        q.resposta,
+                        correta,
+                        round(q.tempo_segundos, 2),
+                        agora,
+                        sessao.sessao_id,
+                        sessao.modo,
+                        sessao.usuario_id,
+                    ),
+                )
             detalhe.append(
                 {
                     "id": q.id,
@@ -279,6 +280,7 @@ def finalizar(sessao: SessaoSimulado, db_path=None) -> dict[str, Any]:
 
     sessao.finalizada = True
     total = len(sessao.questoes)
+    respondidas = sum(1 for q in sessao.questoes if q.resposta)
     return {
         "sessao_id": sessao.sessao_id,
         "modo": sessao.modo,
@@ -289,8 +291,8 @@ def finalizar(sessao: SessaoSimulado, db_path=None) -> dict[str, Any]:
         "pontos_max": pontos_max,
         "pct_pontos": round(100 * pontos / pontos_max, 1) if pontos_max > 0 else 0.0,
         "tem_peso": pontos_max > 0,
-        "respondidas": sum(1 for q in sessao.questoes if q.resposta),
+        "respondidas": respondidas,
         "tempo_total": round(tempo_total, 1),
-        "tempo_medio": round(tempo_total / total, 1) if total else 0.0,
+        "tempo_medio": round(tempo_total / respondidas, 1) if respondidas else 0.0,
         "detalhe": detalhe,
     }

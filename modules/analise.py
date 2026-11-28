@@ -10,11 +10,16 @@ from modules.db import connect
 
 
 def carregar_historico(db_path=None, usuario_id: int | None = None) -> pd.DataFrame:
-    filtro = ""
-    params: tuple = ()
+    filtros = [
+        "h.resposta_usuario IS NOT NULL",
+        "trim(h.resposta_usuario) != ''",
+    ]
+    params_list: list = []
     if usuario_id is not None:
-        filtro = "WHERE h.usuario_id = ?"
-        params = (int(usuario_id),)
+        filtros.append("h.usuario_id = ?")
+        params_list.append(int(usuario_id))
+    filtro = "WHERE " + " AND ".join(filtros)
+    params = tuple(params_list)
     with connect(db_path) as conn:
         df = pd.read_sql_query(
             f"""

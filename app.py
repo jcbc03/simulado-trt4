@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import sys
 import time
-from datetime import timedelta
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
@@ -176,8 +176,8 @@ def start_timer() -> None:
         st.session_state["prova_t0"] = time.time()
 
 
-@st.fragment(run_every=timedelta(seconds=1))
 def painel_cronometro() -> None:
+    """Relógio no navegador: o Streamlit só redesenha a página ao clicar."""
     sess = st.session_state.get("sessao")
     if not sess or sess.finalizada:
         return
@@ -188,12 +188,33 @@ def painel_cronometro() -> None:
         st.session_state["questao_t0"] = t0 = time.time()
     if p0 is None:
         st.session_state["prova_t0"] = p0 = time.time()
-    tempo_q = (q.tempo_segundos if q else 0) + (time.time() - t0)
-    tempo_p = time.time() - p0
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Tempo da questão", format_tempo(tempo_q))
-    c2.metric("Tempo da prova", format_tempo(tempo_p))
-    c3.metric("Esperado (questão)", format_tempo(q.tempo_medio_esperado if q else 90))
+    tempo_q = int((q.tempo_segundos if q else 0) + (time.time() - t0))
+    tempo_p = int(time.time() - p0)
+    esperado = format_tempo(q.tempo_medio_esperado if q else 90)
+    components.html(
+        f"""
+        <div id="relogio" style="display:flex;gap:1.2rem;font:600 1.05rem/1.3 'Segoe UI',sans-serif;color:#152033"></div>
+        <script>
+        const t0 = Date.now();
+        const baseQ = {tempo_q};
+        const baseP = {tempo_p};
+        function fmt(s) {{
+          s = Math.max(0, Math.floor(s));
+          const m = Math.floor(s / 60), sec = s % 60;
+          return String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0");
+        }}
+        function tick() {{
+          const d = (Date.now() - t0) / 1000;
+          document.getElementById("relogio").textContent =
+            "Questão " + fmt(baseQ + d) + "   ·   Prova " + fmt(baseP + d) +
+            "   ·   Esperado {esperado}";
+        }}
+        tick();
+        setInterval(tick, 1000);
+        </script>
+        """,
+        height=36,
+    )
 
 
 def persistir_estado(sess, escolha, marcar) -> None:
@@ -361,7 +382,14 @@ elif pagina == "Simulado":
     if sess and not sess.finalizada:
         q = questao_atual(sess)
         total = len(sess.questoes)
-        respondidas = sum(1 for qq in sess.questoes if qq.resposta)
+        chave_resp = f"resp_{sess.sessao_id}_{sess.indice}"
+        marcada_agora = st.session_state.get(chave_resp)
+        respondidas = 0
+        for i, qq in enumerate(sess.questoes):
+            if i == sess.indice and isinstance(marcada_agora, str) and marcada_agora.strip():
+                respondidas += 1
+            elif qq.resposta:
+                respondidas += 1
         st.progress((sess.indice + 1) / total, text=f"Questão {sess.indice + 1} de {total} · {respondidas} respondidas")
         painel_cronometro()
 
