@@ -71,9 +71,10 @@ def bootstrap() -> None:
     if count_questoes() == 0:
         json_path = ROOT / "data" / "banco_real" / "BANCO_REAL_TRT4.json"
         if not json_path.exists():
-            from scripts.gerar_questoes import main as gerar
-
-            gerar()
+            raise FileNotFoundError(
+                f"Banco real não encontrado em {json_path}. "
+                "Coloque o arquivo BANCO_REAL_TRT4.json em data/banco_real/ e faça novo deploy."
+            )
         importar_padrao(
             regenerar_json=False,
             limpar_questoes=False,

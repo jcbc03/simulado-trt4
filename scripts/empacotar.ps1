@@ -7,8 +7,9 @@ Write-Host "Gerando icone..."
 Set-Location $Root
 python scripts\criar_icone.py
 
-if (-not (Test-Path (Join-Path $Root "data\questoes_iniciais.json"))) {
-    python scripts\gerar_questoes.py
+if (-not (Test-Path (Join-Path $Root "data\banco_real\BANCO_REAL_TRT4.json"))) {
+    Write-Error "Banco real não encontrado em data\banco_real\BANCO_REAL_TRT4.json"
+    exit 1
 }
 
 Write-Host "Montando pasta do instalador..."

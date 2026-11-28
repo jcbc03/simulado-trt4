@@ -51,12 +51,18 @@ def _bootstrap_db() -> None:
 
     init_db()
     if count_questoes() == 0:
-        json_path = ROOT / "data" / "questoes_iniciais.json"
+        json_path = ROOT / "data" / "banco_real" / "BANCO_REAL_TRT4.json"
         if not json_path.exists():
-            from scripts.gerar_questoes import main as gerar
-
-            gerar()
-        importar_padrao(regenerar_json=False)
+            raise FileNotFoundError(
+                f"Banco real não encontrado em {json_path}. "
+                "Coloque o arquivo BANCO_REAL_TRT4.json em data/banco_real/ e faça novo deploy."
+            )
+        importar_padrao(
+            regenerar_json=False,
+            limpar_questoes=False,
+            limpar_historico=False,
+            arquivar=True,
+        )
 
 
 def _streamlit_cmd(port: int) -> list[str]:

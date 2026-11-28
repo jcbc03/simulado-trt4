@@ -151,24 +151,34 @@ def importar_padrao(
     *,
     limpar_questoes: bool = False,
     limpar_historico: bool = False,
+    arquivar: bool = False,
 ) -> int:
     """Carga o banco real (BANCO_REAL_TRT4.json). No bootstrap use limpar_*=False para não apagar dados.
 
     Se o banco tiver 0 questões, importa o banco real automaticamente (arquivando as antigas se houver).
-    """
-    if regenerar_json or not JSON_PADRAO.exists():
-        from scripts.gerar_questoes import main as gerar
+    arquivar=True: apenas marca as antigas ativo=0 antes de inserir as novas (ativo=1).
 
-        gerar()
+    Se o JSON real não existir, falha claramente sem gerar questões sintéticas.
+    """
+    if not JSON_PADRAO.exists():
+        raise FileNotFoundError(
+            f"Banco real não encontrado em {JSON_PADRAO}. "
+            "Coloque o arquivo BANCO_REAL_TRT4.json em data/banco_real/ e faça novo deploy."
+        )
+    if regenerar_json:
+        raise ValueError(
+            "regenerar_json=True não é mais suportado. "
+            "Use o arquivo BANCO_REAL_TRT4.json como fonte única."
+        )
     return importar_json(
         JSON_PADRAO,
         db_path=db_path,
         limpar_questoes=limpar_questoes,
         limpar_historico=limpar_historico,
-        arquivar=True,
+        arquivar=arquivar,
     )
 
 
 if __name__ == "__main__":
-    n = importar_padrao(regenerar_json=True, limpar_questoes=True, limpar_historico=True)
+    n = importar_padrao(limpar_questoes=True, limpar_historico=True)
     print(f"Banco pronto com {n} questões em {DB_PATH}")
