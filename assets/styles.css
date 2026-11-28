@@ -87,6 +87,66 @@ div[data-testid="stRadio"] label p, div[data-testid="stRadio"] label span {
   .hero h1 { font-size: 1.4rem !important; }
   .stButton > button { min-height: 2.75rem; }
   [data-testid="stHorizontalBlock"] { gap: 0.4rem !important; }
+
+  /* Mobile: horizontal scroll for tables/dataframes */
+  [data-testid="stDataFrame"],
+  [data-testid="stTable"],
+  [data-testid="stDataFrameResizable"] {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Mobile: prevent table content from overflowing */
+  [data-testid="stDataFrame"] table,
+  [data-testid="stTable"] table {
+    min-width: 100%;
+    table-layout: auto;
+  }
+
+  /* Mobile: responsive forms */
+  .stTextInput > div > div > input,
+  .stNumberInput > div > div > input,
+  .stTextArea textarea,
+  .stSelectbox > div > div,
+  [data-baseweb="select"] > div {
+    width: 100% !important;
+    box-sizing: border-box;
+  }
+
+  /* Mobile: prevent sidebar from covering content on very small screens */
+  @media (max-width: 480px) {
+    section[data-testid="stSidebar"] {
+      position: fixed !important;
+      z-index: 9999 !important;
+      background: var(--sidebar-bg) !important;
+      border-right: 1px solid var(--border) !important;
+      height: 100vh !important;
+      overflow-y: auto !important;
+    }
+
+    .stApp [data-testid="stMainBlockContainer"] {
+      padding-left: 0 !important;
+    }
+  }
+
+  /* Mobile: ensure buttons are touch-friendly */
+  .stButton > button {
+    min-height: 3rem !important;
+    font-size: 1rem !important;
+    padding: 0.75rem 1rem !important;
+  }
+
+  /* Mobile: prevent text overflow in cards/chips */
+  .stMarkdown, .stCaption, .stText, p, span, label {
+    overflow-wrap: anywhere;
+    word-wrap: break-word;
+  }
+
+  /* Mobile: responsive dataframes */
+  [data-testid="stDataFrameResizable"] {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 
 section[data-testid="stSidebar"] {

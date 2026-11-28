@@ -156,26 +156,22 @@ def _banco(ator: dict[str, Any]) -> None:
             st.error(str(e))
 
     st.divider()
-    st.subheader("Reimportar banco padrão")
-    st.warning(
-        "Substitui as questões a partir do JSON do repositório. "
-        "Por padrão não apaga usuários. Se marcar a opção abaixo, "
-        "o histórico também será limpo (ação irreversível)."
+    st.subheader("Reimportar banco real")
+    st.info(
+        "Importa o banco real TRT4 (BANCO_REAL_TRT4.json). "
+        "Questões antigas são arquivadas (ativo=0), não apagadas. "
+        "Usuários e histórico são preservados."
     )
-    limpar_hist = st.checkbox(
-        "Também apagar todo o histórico ao reimportar",
-        value=False,
-        key="admin_reimport_hist",
-    )
-    if st.button("Reimportar questões padrão"):
+    if st.button("Reimportar banco real"):
         try:
             auth.exigir_master(ator)
             n = importar_padrao(
-                regenerar_json=True,
-                limpar_questoes=True,
-                limpar_historico=limpar_hist,
+                regenerar_json=False,
+                limpar_questoes=False,
+                limpar_historico=False,
+                arquivar=True,
             )
-            st.success(f"Reimportadas {n} questões.")
+            st.success(f"Reimportadas {n} questões do banco real.")
             st.rerun()
         except Exception as e:
             st.error(str(e))

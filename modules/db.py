@@ -409,6 +409,61 @@ def _schema_postgres(conn: Any) -> None:
         conn.execute(stmt)
 
 
+def _migrar_colunas_postgres(conn: Any) -> None:
+    """Colunas faltantes em tabelas já existentes (schema antigo do Postgres).
+
+    DEVE rodar ANTES de qualquer CREATE INDEX que referencie essas colunas.
+    Usa ALTER TABLE ... ADD COLUMN IF NOT EXISTS para ser idempotente.
+    """
+    tabelas = _tabelas(conn)
+
+    # Colunas faltantes em questoes
+    if "questoes" in tabelas:
+        cols = _colunas_safe(conn, "questoes")
+        colunas_questoes = {
+            "orgao": "TEXT",
+            "numero_questao": "INTEGER",
+            "caderno_tipo": "INTEGER",
+            "codigo_caderno": "TEXT",
+            "prova_id": "TEXT",
+            "bloco": "TEXT",
+            "grupo_id": "TEXT",
+            "desatualizada": "INTEGER NOT NULL DEFAULT 0",
+            "desatualizada_motivo": "TEXT",
+            "gabarito_fonte": "TEXT",
+            "alt_html": "INTEGER NOT NULL DEFAULT 0",
+            "ativo": "INTEGER NOT NULL DEFAULT 1",
+            "cargo": "TEXT DEFAULT 'Técnico Judiciário - Área Administrativa'",
+        }
+        for nome, tipo in colunas_questoes.items():
+            if nome not in cols:
+                conn.execute(f"ALTER TABLE questoes ADD COLUMN {nome} {tipo}")
+
+    # Colunas faltantes em usuarios
+    if "usuarios" in tabelas:
+        cols = _colunas_safe(conn, "usuarios")
+        colunas_usuarios = {
+            "ativo": "INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1))",
+            "cargo_alvo": "TEXT",
+            "pergunta_seguranca": "TEXT",
+            "resposta_hash": "TEXT",
+            "papel": "TEXT DEFAULT 'aluno' CHECK (papel IN ('master', 'aluno'))",
+        }
+        for nome, tipo in colunas_usuarios.items():
+            if nome not in cols:
+                conn.execute(f"ALTER TABLE usuarios ADD COLUMN {nome} {tipo}")
+
+    # Colunas faltantes em historico
+    if "historico" in tabelas:
+        cols = _colunas_safe(conn, "historico")
+        colunas_historico = {
+            "usuario_id": "INTEGER",
+        }
+        for nome, tipo in colunas_historico.items():
+            if nome not in cols:
+                conn.execute(f"ALTER TABLE historico ADD COLUMN {nome} {tipo}")
+
+
 QUESTOES_COLS_NOVAS = {
     "orgao": "TEXT",
     "numero_questao": "INTEGER",

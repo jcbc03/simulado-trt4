@@ -54,7 +54,8 @@ def importar_json(
     Nunca apaga a tabela usuarios. Histórico só é limpo se limpar_historico=True
     (ou limpar=True, compatível com o comportamento antigo do admin).
     arquivar=True: apenas marca as antigas ativo=0 antes de inserir as novas (ativo=1).
-    Deduplica por enunciado: não insere questões que já existem no banco.
+    Deduplica por (hash do enunciado, cargo): não insere questões que já existem no banco.
+    Idempotente: questões já existentes (ativas ou inativas) são atualizadas/reactivadas, não duplicadas.
     """
     import hashlib
 
@@ -82,11 +83,13 @@ def importar_json(
             # Arquiva questões antigas (marca ativo=0) antes de inserir novas
             conn.execute("UPDATE questoes SET ativo = 0")
 
-        # Buscar enunciados já existentes para deduplicação (apenas ativas)
+        # Buscar enunciados já existentes para deduplicação (ativo OU inativo)
+        # Chave: (hash do enunciado, cargo) - uma por cargo
         existentes = set()
-        for row in conn.execute("SELECT enunciado FROM questoes WHERE ativo = 1"):
-            # Hash do enunciado para comparação eficiente
-            h = hashlib.md5((row["enunciado"] or "").strip().encode("utf-8")).hexdigest()
+        for row in conn.execute("SELECT enunciado, cargo FROM questoes"):
+            enunciado = (row["enunciado"] or "").strip()
+            cargo = row["cargo"] or ""
+            h = hashlib.md5((enunciado + "|" + cargo).encode("utf-8")).hexdigest()
             existentes.add(h)
 
         sql = """
@@ -97,13 +100,36 @@ def importar_json(
                 orgao, numero_questao, caderno_tipo, codigo_caderno, prova_id, bloco,
                 grupo_id, desatualizada, desatualizada_motivo, gabarito_fonte, alt_html, ativo
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            ON CONFLICT(enunciado, cargo) DO UPDATE SET
+                alt_a=excluded.alt_a, alt_b=excluded.alt_b, alt_c=excluded.alt_c,
+                alt_d=excluded.alt_d, alt_e=excluded.alt_e, gabarito=excluded.gabarito,
+                disciplina=excluded.disciplina, topico=excluded.topico,
+                subtopico=excluded.subtopico, dificuldade=excluded.dificuldade,
+                ano=excluded.ano, banca=excluded.banca,
+                tempo_medio_esperado=excluded.tempo_medio_esperado,
+                peso=excluded.peso, prova_ref=excluded.prova_ref,
+                cargo=excluded.cargo, orgao=excluded.orgao,
+                numero_questao=excluded.numero_questao,
+                caderno_tipo=excluded.caderno_tipo, codigo_caderno=excluded.codigo_caderno,
+                prova_id=excluded.prova_id, bloco=excluded.bloco,
+                grupo_id=excluded.grupo_id, desatualizada=excluded.desatualizada,
+                desatualizada_motivo=excluded.desatualizada_motivo,
+                gabarito_fonte=excluded.gabarito_fonte, alt_html=excluded.alt_html,
+                ativo=1
         """
+        # Adicionar constraint unique se não existir
+        try:
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_questoes_enunciado_cargo ON questoes(enunciado, cargo)")
+        except Exception:
+            pass
+
         novos = 0
         for item in itens:
             enunciado = (item["enunciado"] or "").strip()
-            h = hashlib.md5(enunciado.encode("utf-8")).hexdigest()
+            cargo = item.get("cargo", "Técnico Judiciário - Área Administrativa") or ""
+            h = hashlib.md5((enunciado + "|" + cargo).encode("utf-8")).hexdigest()
             if h in existentes:
-                continue  # já existe, pula
+                continue  # já existe (mesmo enunciado + cargo), pula
             conn.execute(
                 sql,
                 (
@@ -123,7 +149,7 @@ def importar_json(
                     int(item.get("tempo_medio_esperado", 90)),
                     int(item.get("peso", 1)),
                     item.get("prova_ref"),
-                    item.get("cargo", "Técnico Judiciário - Área Administrativa"),
+                    cargo,
                     item.get("orgao"),
                     item.get("numero_questao"),
                     item.get("caderno_tipo"),
