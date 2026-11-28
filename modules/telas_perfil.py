@@ -163,10 +163,13 @@ def _aba_cargo_alvo(perfil: dict) -> None:
     if not salvar:
         return
     try:
-        auth.atualizar_cargo_alvo(perfil["id"], cargo if cargo else None)
-    except ValueError as e:
+        # Passa o usuário atual como ator (atualiza o próprio cargo-alvo)
+        perfil_atualizado = auth.atualizar_cargo_alvo(perfil["id"], cargo if cargo else None, ator=perfil)
+    except (ValueError, PermissionError) as e:
         st.error(str(e))
         return
+    # Atualiza a sessão com o cargo_alvo atualizado
+    st.session_state["usuario"]["cargo_alvo"] = perfil_atualizado.get("cargo_alvo")
     _flash("cargo_alvo", "Cargo-alvo atualizado.", "🎯")
     st.rerun()
 

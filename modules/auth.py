@@ -183,7 +183,7 @@ def perfil_completo(usuario_id: int, db_path: Path | None = None) -> dict[str, A
         row = conn.execute(
             """
             SELECT id, usuario, nome_completo, telefone, criado_em, ultimo_acesso,
-                   pergunta_seguranca, papel, ativo
+                   pergunta_seguranca, papel, ativo, cargo_alvo
             FROM usuarios WHERE id = ? AND ativo = 1
             """,
             (int(usuario_id),),
@@ -415,8 +415,7 @@ def listar_usuarios(
     *,
     ator: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    if ator is not None:
-        exigir_master(ator)
+    exigir_master(ator)
     with connect(db_path) as conn:
         rows = conn.execute(
             """
@@ -481,15 +480,21 @@ def atualizar_usuario(
 def atualizar_cargo_alvo(
     usuario_id: int,
     cargo_alvo: str | None,
+    *,
+    ator: dict[str, Any] | None = None,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Atualiza o cargo-alvo do próprio usuário (não requer master)."""
+    """Atualiza o cargo-alvo do próprio usuário (ou master atualiza qualquer um)."""
     with connect(db_path) as conn:
         row = conn.execute(
             "SELECT * FROM usuarios WHERE id = ? AND ativo = 1", (int(usuario_id),)
         ).fetchone()
         if not row:
             raise ValueError("Usuário não encontrado.")
+        # Verifica permissão: só o próprio usuário ou master pode alterar
+        if ator is not None and not eh_master(ator):
+            if int(ator.get("id", 0)) != int(usuario_id):
+                raise PermissionError("Só pode alterar o próprio cargo-alvo.")
         conn.execute(
             "UPDATE usuarios SET cargo_alvo = ? WHERE id = ?",
             (cargo_alvo, int(usuario_id)),
@@ -533,24 +538,33 @@ def desativar_usuario(
 
 
 def garantir_master(db_path: Path | None = None) -> dict[str, Any] | None:
-    """Cria o master a partir de MASTER_USER / MASTER_PASSWORD se ainda não existir.
+    """Cria ou atualiza o master a partir de MASTER_USER / MASTER_PASSWORD.
 
-    Nunca sobrescreve a senha de um usuário já cadastrado; só garante papel=master.
+    Se o usuário já existir, atualiza a senha (hash) se a do secret for diferente,
+    e garante papel=master e ativo=1.
     """
     login = (valor("MASTER_USER") or "").strip()
     senha = valor("MASTER_PASSWORD") or ""
     if not login or not senha:
         return None
+    senha_hash_novo = hash_senha(senha)
     with connect(db_path) as conn:
         row = conn.execute(
             "SELECT * FROM usuarios WHERE lower(usuario) = lower(?)",
             (login,),
         ).fetchone()
         if row:
+            atualizar = False
+            # Verifica se precisa atualizar papel/ativo
             if _papel_de(row) != PAPEL_MASTER or int(row["ativo"] or 0) != 1:
+                atualizar = True
+            # Verifica se a senha mudou
+            if not verificar_senha(senha, row["senha_hash"]):
+                atualizar = True
+            if atualizar:
                 conn.execute(
-                    "UPDATE usuarios SET papel = ?, ativo = 1 WHERE id = ?",
-                    (PAPEL_MASTER, int(row["id"])),
+                    "UPDATE usuarios SET papel = ?, ativo = 1, senha_hash = ? WHERE id = ?",
+                    (PAPEL_MASTER, senha_hash_novo, int(row["id"])),
                 )
                 conn.commit()
                 row = conn.execute(
@@ -570,7 +584,7 @@ def garantir_master(db_path: Path | None = None) -> dict[str, Any] | None:
                 papel, ativo
             ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
             """,
-            (login, nome, tel, hash_senha(senha), agora, agora, PAPEL_MASTER),
+            (login, nome, tel, senha_hash_novo, agora, agora, PAPEL_MASTER),
         )
         conn.commit()
         row = conn.execute(

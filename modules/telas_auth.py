@@ -199,6 +199,9 @@ def _tela_recuperar() -> None:
 
 
 def _lista_demo() -> None:
+    """Lista usuários de demonstração apenas se SEED_DEMO_USERS=1."""
+    if not auth.ligado("SEED_DEMO_USERS", padrao=False):
+        return
     if not auth.contar_usuarios():
         return
     demos = {usuario.casefold() for usuario, _, _ in auth.USUARIOS_INICIAIS}
@@ -212,9 +215,8 @@ def _lista_demo() -> None:
     with st.expander("Usuários de demonstração"):
         st.dataframe(linhas, width="stretch", hide_index=True)
         st.caption(
-            f"Senha de todos: `{auth.SENHA_PADRAO_DEMO}` · "
-            f"resposta de segurança: `{auth.RESPOSTA_PADRAO_DEMO}` "
-            "— troque antes de expor o app fora da sua máquina."
+            "Senha padrão e resposta de segurança configuradas no seed. "
+            "Troque antes de expor o app fora da sua máquina."
         )
 
 
