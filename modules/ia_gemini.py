@@ -33,7 +33,7 @@ except Exception:
 
 _MODELO_PADRAO = "gemini-2.5-flash"
 _TIMEOUT_SEG = 40
-_COOLDOWN_SEG = 90.0
+_COOLDOWN_SEG = 25.0
 _falha_ate: dict[str, float] = {}
 
 if load_dotenv is not None:
@@ -176,14 +176,14 @@ def _gerar(
             }
     if not usar_api or not info.get("disponivel"):
         return _local(fallback)
-    if _em_cooldown(tipo):
+    if _em_cooldown(chave_cache):
         saida = _local(fallback)
-        saida["erro"] = "consulta recente falhou"
+        saida["erro"] = "Gemini em pausa breve após falha recente; usando texto local."
         return saida
     try:
         texto = _chamar_modelo(prompt, modelo)
     except Exception as exc:
-        _marcar_falha(tipo)
+        _marcar_falha(chave_cache)
         saida = _local(fallback)
         saida["erro"] = _erro_publico(exc)
         return saida
@@ -262,12 +262,12 @@ def _texto_resposta(resposta: Any) -> str:
     return "\n".join(partes).strip()
 
 
-def _em_cooldown(tipo: str) -> bool:
-    return time.monotonic() < _falha_ate.get(tipo, 0.0)
+def _em_cooldown(chave: str) -> bool:
+    return time.monotonic() < _falha_ate.get(chave, 0.0)
 
 
-def _marcar_falha(tipo: str) -> None:
-    _falha_ate[tipo] = time.monotonic() + _COOLDOWN_SEG
+def _marcar_falha(chave: str) -> None:
+    _falha_ate[chave] = time.monotonic() + _COOLDOWN_SEG
 
 
 def _erro_publico(exc: BaseException) -> str:

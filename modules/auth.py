@@ -257,21 +257,31 @@ def redefinir_com_resposta(
         return _como_dict(row)
 
 
+def _digitos_login(login: str) -> str | None:
+    """Dígitos nacionais para busca. Não levanta erro: telefone inválido não casa."""
+    digitos = re.sub(r"\D", "", login or "")
+    if len(digitos) in (12, 13) and digitos.startswith("55"):
+        digitos = digitos[2:]
+    if len(digitos) in (10, 11):
+        return digitos
+    return None
+
+
 def _buscar_por_login(conn, login: str):
     ident = (login or "").strip()
     if not ident:
         return None
-    digitos = re.sub(r"\D", "", ident)
     row = conn.execute(
         "SELECT * FROM usuarios WHERE usuario = ? AND ativo = 1",
         (ident,),
     ).fetchone()
     if row:
         return row
+    digitos = _digitos_login(ident)
     if digitos:
         row = conn.execute(
             "SELECT * FROM usuarios WHERE telefone = ? AND ativo = 1",
-            (digitos[-11:],),
+            (digitos,),
         ).fetchone()
         if row:
             return row
@@ -298,11 +308,26 @@ def criar_usuario(
     telefone: str,
     senha: str,
     db_path: Path | None = None,
+    *,
+    pergunta: str | None = None,
+    resposta: str | None = None,
 ) -> dict[str, Any]:
-    """Cadastra um usuário novo. Levanta ValueError com mensagem amigável."""
+    """Cadastra um usuário novo. Levanta ValueError com mensagem amigável.
+
+    pergunta e resposta são opcionais. Se omitidos, a pergunta fica vazia.
+    Se um dos dois vier, os dois são validados e gravados.
+    """
     nome = validar_nome(nome_completo)
     tel = normalizar_telefone(telefone)
     validar_senha(senha)
+    pergunta_valor = None
+    resposta_hash = None
+    if pergunta is not None or resposta is not None:
+        if pergunta not in PERGUNTAS_SEGURANCA:
+            raise ValueError("Escolha uma pergunta da lista.")
+        validar_resposta(resposta or "")
+        pergunta_valor = pergunta
+        resposta_hash = hash_senha(normalizar_resposta(resposta or ""))
 
     with connect(db_path) as conn:
         if conn.execute("SELECT 1 FROM usuarios WHERE telefone = ?", (tel,)).fetchone():
@@ -311,10 +336,13 @@ def criar_usuario(
         agora = datetime.now(timezone.utc).isoformat()
         cur = conn.execute(
             """
-            INSERT INTO usuarios (usuario, nome_completo, telefone, senha_hash, criado_em, ultimo_acesso)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO usuarios (
+                usuario, nome_completo, telefone, senha_hash, criado_em, ultimo_acesso,
+                pergunta_seguranca, resposta_hash
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (usuario, nome, tel, hash_senha(senha), agora, agora),
+            (usuario, nome, tel, hash_senha(senha), agora, agora, pergunta_valor, resposta_hash),
         )
         conn.commit()
         return {

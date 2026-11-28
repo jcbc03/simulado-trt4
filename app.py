@@ -41,6 +41,7 @@ from modules.simulador import (
 )
 from modules.telas_auth import encerrar_sessao, iniciais, render_auth
 from modules.telas_ia import (
+    limpar_estado_ia,
     render_enriquecer_plano,
     render_feedback_resultado,
     render_insights,
@@ -348,6 +349,7 @@ elif pagina == "Simulado":
                 st.session_state["sessao"] = criar_sessao(
                     modo, disciplina=disc, ano=ano, usuario_id=usuario_id
                 )
+                limpar_estado_ia()
                 st.session_state["resultado"] = None
                 st.session_state["prova_t0"] = time.time()
                 start_timer()
@@ -451,6 +453,7 @@ elif pagina == "Simulado":
                 key="resultado_radar",
             )
         if st.button("Novo simulado"):
+            limpar_estado_ia()
             st.session_state["sessao"] = None
             st.session_state["resultado"] = None
             st.session_state["prova_t0"] = None

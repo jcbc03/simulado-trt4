@@ -49,6 +49,9 @@ def _migrar(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE usuarios ADD COLUMN pergunta_seguranca TEXT")
         if "resposta_hash" not in cols:
             conn.execute("ALTER TABLE usuarios ADD COLUMN resposta_hash TEXT")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_telefone ON usuarios(telefone)"
+        )
 
 
 def init_db(db_path: Path | None = None) -> Path:

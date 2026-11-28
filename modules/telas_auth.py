@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import time
 
-import pandas as pd
 import streamlit as st
 
 from modules import auth
+from modules.telas_ia import limpar_estado_ia
 
 TENTATIVAS_MAX = 5
 BLOQUEIO_SEG = 30
@@ -30,6 +30,7 @@ def iniciar_sessao(usuario: dict) -> None:
     st.session_state["prova_t0"] = None
     st.session_state.pop("login_falhas", None)
     st.session_state.pop("login_bloqueado_ate", None)
+    limpar_estado_ia()
 
 
 def encerrar_sessao() -> None:
@@ -38,6 +39,7 @@ def encerrar_sessao() -> None:
     st.session_state["resultado"] = None
     st.session_state["questao_t0"] = None
     st.session_state["prova_t0"] = None
+    limpar_estado_ia()
 
 
 def _espera_bloqueio() -> float:
@@ -210,6 +212,16 @@ def _tela_cadastro() -> None:
             help=f"Mínimo de {auth.SENHA_MIN} caracteres.",
         )
         senha2 = st.text_input("Confirmar senha", type="password", autocomplete="new-password")
+        pergunta = st.selectbox(
+            "Pergunta de segurança",
+            auth.PERGUNTAS_SEGURANCA,
+            help="Escolha algo que só você saiba e que não mude com o tempo.",
+        )
+        resposta = st.text_input(
+            "Resposta",
+            autocomplete="off",
+            help="Usada para recuperar a senha. Não diferencia maiúsculas, acentos nem espaços extras.",
+        )
         criar = st.form_submit_button("Criar conta", type="primary", width="stretch")
 
     if not criar:
@@ -217,7 +229,9 @@ def _tela_cadastro() -> None:
     try:
         if senha != senha2:
             raise ValueError("As senhas não conferem.")
-        usuario = auth.criar_usuario(nome, telefone, senha)
+        usuario = auth.criar_usuario(
+            nome, telefone, senha, pergunta=pergunta, resposta=resposta
+        )
     except ValueError as e:
         st.error(str(e))
         return
@@ -233,12 +247,19 @@ def _tela_cadastro() -> None:
 def _lista_demo() -> None:
     if not auth.contar_usuarios():
         return
+    demos = {usuario.casefold() for usuario, _, _ in auth.USUARIOS_INICIAIS}
+    linhas = [
+        {"Usuário": u["usuario"], "Nome": u["nome_completo"]}
+        for u in auth.listar_usuarios()
+        if u["usuario"].casefold() in demos
+    ]
+    if not linhas:
+        return
     with st.expander("Usuários de demonstração"):
-        df = pd.DataFrame(auth.listar_usuarios())[["usuario", "nome_completo", "telefone"]]
-        df.columns = ["Usuário", "Nome completo", "Telefone"]
-        st.dataframe(df, width="stretch", hide_index=True)
+        st.dataframe(linhas, width="stretch", hide_index=True)
         st.caption(
-            f"Senha de todos: `{auth.SENHA_PADRAO_DEMO}` "
+            f"Senha de todos: `{auth.SENHA_PADRAO_DEMO}` · "
+            f"resposta de segurança: `{auth.RESPOSTA_PADRAO_DEMO}` "
             "— troque antes de expor o app fora da sua máquina."
         )
 

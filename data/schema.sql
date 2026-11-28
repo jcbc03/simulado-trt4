@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     usuario TEXT NOT NULL COLLATE NOCASE UNIQUE,
     nome_completo TEXT NOT NULL,
-    telefone TEXT NOT NULL,
+    telefone TEXT NOT NULL UNIQUE,
     senha_hash TEXT NOT NULL,
     criado_em TEXT NOT NULL,
     ultimo_acesso TEXT,
