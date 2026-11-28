@@ -9,15 +9,19 @@ import plotly.graph_objects as go
 from modules.db import read_sql
 
 
-def carregar_historico(db_path=None, usuario_id: int | None = None) -> pd.DataFrame:
+def carregar_historico(db_path=None, usuario_id: int | None = None, cargo: str | None = None) -> pd.DataFrame:
     filtros = [
         "h.resposta_usuario IS NOT NULL",
         "trim(h.resposta_usuario) != ''",
+        "q.ativo = 1",
     ]
     params_list: list = []
     if usuario_id is not None:
         filtros.append("h.usuario_id = ?")
         params_list.append(int(usuario_id))
+    if cargo:
+        filtros.append("q.cargo = ?")
+        params_list.append(cargo)
     filtro = "WHERE " + " AND ".join(filtros)
     params = tuple(params_list)
     sql = f"""

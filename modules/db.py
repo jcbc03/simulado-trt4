@@ -340,7 +340,19 @@ def _schema_postgres(conn: Any) -> None:
             tempo_medio_esperado INTEGER DEFAULT 90,
             peso INTEGER DEFAULT 1 CHECK (peso IN (1, 2)),
             prova_ref TEXT,
-            cargo TEXT DEFAULT 'Técnico Judiciário - Área Administrativa'
+            cargo TEXT DEFAULT 'Técnico Judiciário - Área Administrativa',
+            orgao TEXT,
+            numero_questao INTEGER,
+            caderno_tipo INTEGER,
+            codigo_caderno TEXT,
+            prova_id TEXT,
+            bloco TEXT,
+            grupo_id TEXT,
+            desatualizada INTEGER NOT NULL DEFAULT 0,
+            desatualizada_motivo TEXT,
+            gabarito_fonte TEXT,
+            alt_html INTEGER NOT NULL DEFAULT 0,
+            ativo INTEGER NOT NULL DEFAULT 1
         )
         """,
         """
@@ -385,6 +397,8 @@ def _schema_postgres(conn: Any) -> None:
         """,
         "CREATE INDEX IF NOT EXISTS idx_questoes_disciplina ON questoes(disciplina)",
         "CREATE INDEX IF NOT EXISTS idx_questoes_ano ON questoes(ano)",
+        "CREATE INDEX IF NOT EXISTS idx_questoes_cargo ON questoes(cargo, ativo)",
+        "CREATE INDEX IF NOT EXISTS idx_questoes_grupo ON questoes(grupo_id)",
         "CREATE INDEX IF NOT EXISTS idx_historico_questao ON historico(id_questao)",
         "CREATE INDEX IF NOT EXISTS idx_historico_sessao ON historico(sessao_id)",
         "CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico(usuario_id)",
@@ -393,6 +407,39 @@ def _schema_postgres(conn: Any) -> None:
     ]
     for stmt in stmts:
         conn.execute(stmt)
+
+
+QUESTOES_COLS_NOVAS = {
+    "orgao": "TEXT",
+    "numero_questao": "INTEGER",
+    "caderno_tipo": "INTEGER",
+    "codigo_caderno": "TEXT",
+    "prova_id": "TEXT",
+    "bloco": "TEXT",
+    "grupo_id": "TEXT",
+    "desatualizada": "INTEGER NOT NULL DEFAULT 0",
+    "desatualizada_motivo": "TEXT",
+    "gabarito_fonte": "TEXT",
+    "alt_html": "INTEGER NOT NULL DEFAULT 0",
+    "ativo": "INTEGER NOT NULL DEFAULT 1",
+}
+
+
+def _migrar_banco_real(conn: Any) -> None:
+    """Colunas do banco real TRT4, ativo (arquivamento) e cargo_alvo do usuario."""
+    tabelas = _tabelas(conn)
+    if "questoes" in tabelas:
+        cols = _colunas_safe(conn, "questoes")
+        for nome, tipo in QUESTOES_COLS_NOVAS.items():
+            if nome not in cols:
+                conn.execute(f"ALTER TABLE questoes ADD COLUMN {nome} {tipo}")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_questoes_cargo ON questoes(cargo, ativo)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_questoes_grupo ON questoes(grupo_id)")
+    if "usuarios" in tabelas and "cargo_alvo" not in _colunas_safe(conn, "usuarios"):
+        conn.execute(
+            "ALTER TABLE usuarios ADD COLUMN cargo_alvo TEXT "
+            "DEFAULT 'Técnico Judiciário - Área Administrativa'"
+        )
 
 
 def _migrar(conn: Any) -> None:
@@ -430,6 +477,8 @@ def _migrar(conn: Any) -> None:
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_telefone ON usuarios(telefone)"
         )
+
+    _migrar_banco_real(conn)
 
 
 def init_db(db_path: Path | None = None) -> Path | str:
@@ -469,6 +518,12 @@ def _migrar_sqlite(conn: Any) -> None:
         cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(questoes)").fetchall()}
         if "cargo" not in cols:
             conn.execute("ALTER TABLE questoes ADD COLUMN cargo TEXT DEFAULT ''")
+        # Novas colunas do banco real
+        for nome, tipo in QUESTOES_COLS_NOVAS.items():
+            if nome not in cols:
+                conn.execute(f"ALTER TABLE questoes ADD COLUMN {nome} {tipo}")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_questoes_cargo ON questoes(cargo, ativo)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_questoes_grupo ON questoes(grupo_id)")
     if "usuarios" in tabelas:
         cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(usuarios)").fetchall()}
         if "pergunta_seguranca" not in cols:
@@ -503,12 +558,12 @@ def count_questoes(db_path: Path | None = None) -> int:
             if not row or int(row["n"]) == 0:
                 result = 0
             else:
-                result = int(conn.execute("SELECT COUNT(*) AS c FROM questoes").fetchone()["c"])
+                result = int(conn.execute("SELECT COUNT(*) AS c FROM questoes WHERE ativo = 1").fetchone()["c"])
         else:
             if "questoes" not in _tabelas(conn):
                 result = 0
             else:
-                result = int(conn.execute("SELECT COUNT(*) AS c FROM questoes").fetchone()["c"])
+                result = int(conn.execute("SELECT COUNT(*) AS c FROM questoes WHERE ativo = 1").fetchone()["c"])
 
     if not hasattr(count_questoes, "_cache"):
         count_questoes._cache = {}

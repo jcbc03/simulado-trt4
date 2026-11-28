@@ -32,6 +32,7 @@ class QuestaoSessao:
     banca: str
     prova_ref: str | None
     cargo: str | None = None
+    grupo_id: str | None = None
     resposta: str | None = None
     tempo_segundos: float = 0.0
     marcada_revisao: bool = False
@@ -72,38 +73,64 @@ def _rows_to_questoes(rows) -> list[QuestaoSessao]:
                 banca=r["banca"] or "",
                 prova_ref=r["prova_ref"],
                 cargo=r["cargo"],
+                grupo_id=r["grupo_id"],
             )
         )
     return out
 
 
-def listar_anos(db_path=None) -> list[int]:
+def _filtro_base(cargo: str | None) -> tuple[str, tuple]:
+    """Sempre ativo = 1; cargo opcional (cargo=None mantém o comportamento antigo)."""
+    if cargo:
+        return "ativo = 1 AND cargo = ?", (cargo,)
+    return "ativo = 1", ()
+
+
+def _dedup_grupo(rows) -> list:
+    """Questões idênticas entre cargos (mesmo grupo_id) só contam uma vez na amostra."""
+    vistos: set[str] = set()
+    out = []
+    for r in rows:
+        g = r["grupo_id"]
+        if g:
+            if g in vistos:
+                continue
+            vistos.add(g)
+        out.append(r)
+    return out
+
+
+def listar_anos(db_path=None, cargo: str | None = None) -> list[int]:
+    base, bp = _filtro_base(cargo)
     with connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT DISTINCT ano FROM questoes WHERE ano IS NOT NULL ORDER BY ano DESC"
+            f"SELECT DISTINCT ano FROM questoes WHERE ano IS NOT NULL AND {base} ORDER BY ano DESC",
+            bp,
         ).fetchall()
     return [int(r["ano"]) for r in rows]
 
 
-def listar_disciplinas(db_path=None) -> list[str]:
+def listar_disciplinas(db_path=None, cargo: str | None = None) -> list[str]:
+    base, bp = _filtro_base(cargo)
     with connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT DISTINCT disciplina FROM questoes ORDER BY disciplina"
+            f"SELECT DISTINCT disciplina FROM questoes WHERE {base} ORDER BY disciplina", bp
         ).fetchall()
     return [r["disciplina"] for r in rows]
 
 
 def listar_cargos(db_path=None) -> list[str]:
-    """Retorna lista de cargos distintos do banco de questões."""
+    """Retorna lista de cargos distintos do banco de questões ativas."""
     with connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT DISTINCT cargo FROM questoes WHERE cargo IS NOT NULL AND cargo != '' ORDER BY cargo"
+            "SELECT DISTINCT cargo FROM questoes WHERE ativo = 1 AND cargo IS NOT NULL AND cargo != '' ORDER BY cargo"
         ).fetchall()
     return [r["cargo"] for r in rows]
 
 
 def _amostrar(conn, where: str, params: tuple, n: int) -> list:
     rows = conn.execute(f"SELECT * FROM questoes WHERE {where}", params).fetchall()
+    rows = _dedup_grupo(rows)
     if len(rows) <= n:
         return list(rows)
     return random.sample(list(rows), n)
@@ -140,6 +167,20 @@ def _cargo_where_q(cargo_alvo: str | None) -> tuple[str, tuple]:
     return "1=1", ()
 
 
+def _dedup_grupo(rows) -> list:
+    """Questões idênticas entre cargos (mesmo grupo_id) só contam uma vez na amostra."""
+    vistos: set[str] = set()
+    out = []
+    for r in rows:
+        g = r["grupo_id"]
+        if g:
+            if g in vistos:
+                continue
+            vistos.add(g)
+        out.append(r)
+    return out
+
+
 def criar_sessao(
     modo: str = "completo",
     *,
@@ -149,64 +190,71 @@ def criar_sessao(
     db_path=None,
     seed: int | None = None,
     usuario_id: int | None = None,
-    cargo_alvo: str | None = None,
+    cargo: str | None = None,
 ) -> SessaoSimulado:
     if seed is not None:
         random.seed(seed)
     sessao_id = str(uuid.uuid4())
     with connect(db_path) as conn:
-        cargo_where, cargo_params = _cargo_where(cargo_alvo)
+        base, bp = _filtro_base(cargo)
+
+        def W(w: str, p: tuple = ()) -> tuple[str, tuple]:
+            return f"({w}) AND {base}", tuple(p) + bp
 
         if modo == "completo":
-            gerais = _amostrar(conn, f"peso = 1 AND {cargo_where}", cargo_params, 30)
+            gerais = _amostrar(conn, *W("peso = 1"), 30)
             if len(gerais) < 30:
-                gerais = _completar(conn, gerais, f"1=1 AND {cargo_where}", cargo_params, 30)
-            especificas = _amostrar(conn, f"peso = 2 AND {cargo_where}", cargo_params, 30)
+                gerais = _completar(conn, gerais, *W("1=1"), 30)
+            ids_gerais = {r["id"] for r in gerais}
+            # específicas nunca repetem questões já usadas como gerais (pools pequenos)
+            nao_g = ",".join(str(int(i)) for i in ids_gerais) or "0"
+            especificas = _amostrar(conn, *W(f"peso = 2 AND id NOT IN ({nao_g})"), 30)
             # se faltam específicas, completa com qualquer questão fora das gerais
             if len(especificas) < 30:
-                ids_gerais = {r["id"] for r in gerais}
-                especificas = _completar(conn, especificas, f"1=1 AND {cargo_where}", cargo_params, 30, excluir=ids_gerais)
+                especificas = _completar(conn, especificas, *W("1=1"), 30, excluir=ids_gerais)
             rows = list(gerais) + list(especificas)
             random.shuffle(rows)
         elif modo == "disciplina":
             if not disciplina:
                 raise ValueError("disciplina obrigatória")
-            rows = _amostrar(conn, f"disciplina = ? AND {cargo_where}", (disciplina,) + cargo_params, 20)
+            rows = _amostrar(conn, *W("disciplina = ?", (disciplina,)), 20)
         elif modo == "prova_antiga":
             if not ano:
                 raise ValueError("ano obrigatório")
-            gerais = _amostrar(conn, f"ano = ? AND peso = 1 AND {cargo_where}", (ano,) + cargo_params, 30)
-            especificas = _amostrar(conn, f"ano = ? AND peso = 2 AND {cargo_where}", (ano,) + cargo_params, 30)
+            gerais = _amostrar(conn, *W("ano = ? AND peso = 1", (ano,)), 30)
+            especificas = _amostrar(conn, *W("ano = ? AND peso = 2", (ano,)), 30)
             if len(gerais) + len(especificas) < 10:
-                rows = _amostrar(conn, f"ano = ? AND {cargo_where}", (ano,) + cargo_params, 60)
+                rows = _amostrar(conn, *W("ano = ?", (ano,)), 60)
             else:
                 rows = list(gerais) + list(especificas)
                 random.shuffle(rows)
         elif modo == "erros":
             filtro_usuario = "AND h.usuario_id = ?" if usuario_id is not None else ""
             params: tuple = (usuario_id,) if usuario_id is not None else ()
-            cargo_where_q, cargo_params_q = _cargo_where_q(cargo_alvo)
+            filtro_cargo = "AND q.cargo = ?" if cargo else ""
+            if cargo:
+                params = (cargo,) + params
             rows = conn.execute(
                 f"""
                 SELECT q.* FROM questoes q
                 JOIN historico h ON h.id_questao = q.id
-                WHERE h.correta = 0 {filtro_usuario} AND {cargo_where_q}
+                WHERE h.correta = 0 AND q.ativo = 1 {filtro_cargo} {filtro_usuario}
                 GROUP BY q.id
                 ORDER BY COUNT(*) DESC, MAX(h.data_hora) DESC
                 LIMIT 30
                 """,
-                params + cargo_params_q,
+                params,
             ).fetchall()
             if not rows:
-                rows = _amostrar(conn, f"1=1 AND {cargo_where}", cargo_params, 15)
+                rows = _amostrar(conn, *W("1=1"), 15)
         elif modo == "revisao":
-            rows = _amostrar(conn, f"1=1 AND {cargo_where}", cargo_params, 15)
+            rows = _amostrar(conn, *W("1=1"), 15)
         else:
             raise ValueError(f"modo desconhecido: {modo}")
 
         rows = list(rows)
         # Fallback: se não há questões para o cargo, usa todas
-        if not rows and cargo_alvo:
+        if not rows and cargo:
             rows = _amostrar(conn, "1=1", (), 60)
             if quantidade is not None:
                 n = max(1, int(quantidade))
@@ -226,7 +274,7 @@ def criar_sessao(
 
 
 def _count(conn) -> int:
-    return int(conn.execute("SELECT COUNT(*) AS c FROM questoes").fetchone()["c"])
+    return int(conn.execute("SELECT COUNT(*) AS c FROM questoes WHERE ativo = 1").fetchone()["c"])
 
 
 def questao_atual(sessao: SessaoSimulado) -> QuestaoSessao | None:

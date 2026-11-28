@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from modules.db import DB_PATH, DATA, connect, init_db, insert_ignore_sql, invalidate_count_questoes_cache
 
-JSON_PADRAO = DATA / "questoes_iniciais.json"
+JSON_PADRAO = DATA / "banco_real" / "BANCO_REAL_TRT4.json"
 
 TOPICOS_PADRAO = [
     ("Língua Portuguesa", None, 1.2),
@@ -20,13 +21,22 @@ TOPICOS_PADRAO = [
 ]
 
 
+def _tem_html(item: dict) -> int:
+    """Detecta se as alternativas contêm HTML (para o campo alt_html)."""
+    if item.get("alt_formato") == "html":
+        return 1
+    return any(
+        "<" in str(item.get(k, "")) for k in ("alt_a", "alt_b", "alt_c", "alt_d", "alt_e")
+    )
+
+
 def _upsert_topicos(conn) -> None:
     sql = insert_ignore_sql(
         "topicos", "nome, pai, peso_edital", "?, ?, ?", "nome"
     )
     for nome, pai, peso in TOPICOS_PADRAO:
         conn.execute(sql, (nome, pai, peso))
-    for row in conn.execute("SELECT DISTINCT disciplina, topico FROM questoes"):
+    for row in conn.execute("SELECT DISTINCT disciplina, topico FROM questoes WHERE ativo = 1"):
         conn.execute(sql, (row["topico"], row["disciplina"], 1.0))
 
 
@@ -37,11 +47,13 @@ def importar_json(
     limpar: bool = False,
     limpar_questoes: bool | None = None,
     limpar_historico: bool = False,
+    arquivar: bool = False,
 ) -> int:
     """Importa questões do JSON.
 
     Nunca apaga a tabela usuarios. Histórico só é limpo se limpar_historico=True
     (ou limpar=True, compatível com o comportamento antigo do admin).
+    arquivar=True: apenas marca as antigas ativo=0 antes de inserir as novas (ativo=1).
     Deduplica por enunciado: não insere questões que já existem no banco.
     """
     import hashlib
@@ -66,10 +78,13 @@ def importar_json(
             conn.execute("DELETE FROM questoes")
         elif apagar_h:
             conn.execute("DELETE FROM historico")
+        elif arquivar:
+            # Arquiva questões antigas (marca ativo=0) antes de inserir novas
+            conn.execute("UPDATE questoes SET ativo = 0")
 
-        # Buscar enunciados já existentes para deduplicação
+        # Buscar enunciados já existentes para deduplicação (apenas ativas)
         existentes = set()
-        for row in conn.execute("SELECT enunciado FROM questoes"):
+        for row in conn.execute("SELECT enunciado FROM questoes WHERE ativo = 1"):
             # Hash do enunciado para comparação eficiente
             h = hashlib.md5((row["enunciado"] or "").strip().encode("utf-8")).hexdigest()
             existentes.add(h)
@@ -78,8 +93,10 @@ def importar_json(
             INSERT INTO questoes (
                 enunciado, alt_a, alt_b, alt_c, alt_d, alt_e, gabarito,
                 disciplina, topico, subtopico, dificuldade, ano, banca,
-                tempo_medio_esperado, peso, prova_ref, cargo
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                tempo_medio_esperado, peso, prova_ref, cargo,
+                orgao, numero_questao, caderno_tipo, codigo_caderno, prova_id, bloco,
+                grupo_id, desatualizada, desatualizada_motivo, gabarito_fonte, alt_html, ativo
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         """
         novos = 0
         for item in itens:
@@ -91,22 +108,33 @@ def importar_json(
                 sql,
                 (
                     enunciado,
-                    item["alt_a"],
-                    item["alt_b"],
-                    item["alt_c"],
-                    item["alt_d"],
-                    item["alt_e"],
-                    item["gabarito"].upper(),
-                    item["disciplina"],
-                    item["topico"],
-                    item.get("subtopico") or item["topico"],
+                    item.get("alt_a", ""),
+                    item.get("alt_b", ""),
+                    item.get("alt_c", ""),
+                    item.get("alt_d", ""),
+                    item.get("alt_e", ""),
+                    item.get("gabarito", "").upper(),
+                    item.get("disciplina", ""),
+                    item.get("topico", ""),
+                    item.get("subtopico") or item.get("topico", ""),
                     int(item.get("dificuldade", 2)),
-                    int(item.get("ano") or 0) or None,
+                    int(item.get("ano", 0)) or None,
                     item.get("banca", ""),
                     int(item.get("tempo_medio_esperado", 90)),
                     int(item.get("peso", 1)),
                     item.get("prova_ref"),
-                    item.get("cargo"),
+                    item.get("cargo", "Técnico Judiciário - Área Administrativa"),
+                    item.get("orgao"),
+                    item.get("numero_questao"),
+                    item.get("caderno_tipo"),
+                    item.get("codigo_caderno"),
+                    item.get("prova_id"),
+                    item.get("bloco"),
+                    item.get("grupo_id"),
+                    1 if item.get("desatualizada") else 0,
+                    item.get("desatualizada_motivo"),
+                    item.get("gabarito_fonte"),
+                    _tem_html(item),
                 ),
             )
             existentes.add(h)
@@ -114,7 +142,7 @@ def importar_json(
         _upsert_topicos(conn)
         conn.commit()
         invalidate_count_questoes_cache()
-        return int(conn.execute("SELECT COUNT(*) AS c FROM questoes").fetchone()["c"])
+        return int(conn.execute("SELECT COUNT(*) AS c FROM questoes WHERE ativo = 1").fetchone()["c"])
 
 
 def importar_padrao(
@@ -124,7 +152,10 @@ def importar_padrao(
     limpar_questoes: bool = False,
     limpar_historico: bool = False,
 ) -> int:
-    """Carga o JSON padrão. No bootstrap use limpar_*=False para não apagar dados."""
+    """Carga o banco real (BANCO_REAL_TRT4.json). No bootstrap use limpar_*=False para não apagar dados.
+
+    Se o banco tiver 0 questões, importa o banco real automaticamente (arquivando as antigas se houver).
+    """
     if regenerar_json or not JSON_PADRAO.exists():
         from scripts.gerar_questoes import main as gerar
 
@@ -134,6 +165,7 @@ def importar_padrao(
         db_path=db_path,
         limpar_questoes=limpar_questoes,
         limpar_historico=limpar_historico,
+        arquivar=True,
     )
 
 

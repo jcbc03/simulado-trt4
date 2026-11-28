@@ -11,7 +11,7 @@ def test_criar_sessao_com_cargo_alvo_filtra_correto(init_test_db: Path):
     sessao = criar_sessao(
         modo="revisao",
         quantidade=10,
-        cargo_alvo="Técnico Judiciário - Área Administrativa",
+        cargo="Técnico Judiciário - Área Administrativa",
         db_path=init_test_db,
     )
 
@@ -30,7 +30,7 @@ def test_criar_sessao_sem_cargo_alvo_usa_todas(init_test_db: Path):
     sessao = criar_sessao(
         modo="revisao",
         quantidade=10,
-        cargo_alvo=None,
+        cargo=None,
         db_path=init_test_db,
     )
 
@@ -51,7 +51,7 @@ def test_criar_sessao_cargo_sem_questoes_fallback(init_test_db: Path):
     sessao = criar_sessao(
         modo="completo",
         quantidade=10,
-        cargo_alvo="Cargo Inexistente",
+        cargo="Cargo Inexistente",
         db_path=init_test_db,
     )
 
@@ -74,7 +74,7 @@ def test_modo_erros_com_cargo_alvo(init_test_db: Path):
         modo="erros",
         quantidade=10,
         usuario_id=2,
-        cargo_alvo="Técnico Judiciário - Área Administrativa",
+        cargo="Técnico Judiciário - Área Administrativa",
         db_path=init_test_db,
     )
 
@@ -94,7 +94,7 @@ def test_modo_erros_sem_cargo_alvo(init_test_db: Path):
         modo="erros",
         quantidade=10,
         usuario_id=2,
-        cargo_alvo=None,
+        cargo=None,
         db_path=init_test_db,
     )
 
@@ -116,14 +116,13 @@ def test_listar_cargos(init_test_db: Path):
 
 
 def test_modo_disciplina_com_cargo_alvo(init_test_db: Path):
-    """Modo 'disciplina' funciona com cargo_alvo."""
     from modules.simulador import criar_sessao
 
     sessao = criar_sessao(
         modo="disciplina",
         disciplina="Língua Portuguesa",
         quantidade=10,
-        cargo_alvo="Técnico Judiciário - Área Administrativa",
+        cargo="Técnico Judiciário - Área Administrativa",
         db_path=init_test_db,
     )
 

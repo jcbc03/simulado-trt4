@@ -106,21 +106,23 @@ def gerar_plano(df: pd.DataFrame, dias: int = 14, questoes_por_dia: int = 20) ->
     }
 
 
-def sugerir_questoes(disciplina: str | None = None, topico: str | None = None, n: int = 20, db_path=None) -> list[dict]:
+def sugerir_questoes(disciplina: str | None = None, topico: str | None = None, n: int = 20, db_path=None, cargo: str | None = None) -> list[dict]:
     """Completa até n questões: primeiro o tópico, depois a disciplina, depois o banco."""
 
     def _buscar(where: str, params: list, limite: int, excluir: set[int]) -> list:
         if limite <= 0:
             return []
+        filtro_cargo = "AND cargo = ?" if cargo else ""
         sql = f"""
             SELECT id, enunciado, disciplina, topico, dificuldade, ano, peso
             FROM questoes
-            WHERE {where}
+            WHERE ativo = 1 {filtro_cargo} AND ({where})
             ORDER BY RANDOM()
             LIMIT ?
         """
         with connect(db_path) as conn:
-            rows = conn.execute(sql, tuple(params + [limite + len(excluir)])).fetchall()
+            extra = [cargo] if cargo else []
+            rows = conn.execute(sql, tuple(extra + params + [limite + len(excluir)])).fetchall()
         saida = []
         for row in rows:
             if int(row["id"]) in excluir:

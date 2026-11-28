@@ -23,6 +23,7 @@ from modules.analise import (
 )
 from modules.apresentacao import banca_visivel, fmt_pct, fmt_num, n_em_branco, preparar_tabela
 from modules.auth import eh_master, garantir_master, garantir_usuarios_iniciais
+from modules.cargos import obter_cargo_alvo
 from modules.db import count_questoes, init_db, read_sql
 from modules.historico import format_tempo, limpar_historico
 from modules.importar_questoes import importar_padrao
@@ -66,8 +67,9 @@ def bootstrap() -> None:
     garantir_master()
     garantir_usuarios_iniciais()
     # Só popula questões se o banco estiver vazio — nunca apaga usuarios/historico.
+    # Usa o banco real e arquiva as antigas se houver.
     if count_questoes() == 0:
-        json_path = ROOT / "data" / "questoes_iniciais.json"
+        json_path = ROOT / "data" / "banco_real" / "BANCO_REAL_TRT4.json"
         if not json_path.exists():
             from scripts.gerar_questoes import main as gerar
 
@@ -76,6 +78,7 @@ def bootstrap() -> None:
             regenerar_json=False,
             limpar_questoes=False,
             limpar_historico=False,
+            arquivar=True,
         )
 
 
@@ -283,6 +286,7 @@ if st.session_state["usuario"] is None:
 
 usuario = st.session_state["usuario"]
 usuario_id = int(usuario["id"])
+cargo_alvo = obter_cargo_alvo(usuario_id)
 
 with st.sidebar:
     st.markdown("### Simulador TRT4")
@@ -303,6 +307,7 @@ with st.sidebar:
         encerrar_sessao()
         st.rerun()
     st.divider()
+    st.caption(f"Cargo-alvo: {cargo_alvo}")
     tema = st.radio(
         "Aparência",
         ["Claro", "Escuro"],
@@ -390,7 +395,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-hist = carregar_historico(usuario_id=usuario_id)
+hist = carregar_historico(usuario_id=usuario_id, cargo=cargo_alvo)
 resumo = resumo_geral(hist)
 andamento = st.session_state.get("sessao")
 if pagina != "Simulado" and andamento is not None and not andamento.finalizada:
@@ -488,17 +493,24 @@ elif pagina == "Simulado":
         painel_cronometro()
 
         st.caption(
-            f"{q.disciplina} · {q.topico} · peso {q.peso} · "
-            f"ano {q.ano or '—'} · {banca_visivel(q.banca)}"
+            f"{q.prova_ref or ''} · {q.disciplina} · {q.topico} · peso {q.peso} · "
+            f"{banca_visivel(q.banca)}"
         )
 
         st.markdown(f'<div class="questao-box">{q.enunciado}</div>', unsafe_allow_html=True)
         labels = list(q.alternativas.keys())
         idx = labels.index(q.resposta) if q.resposta in labels else None
+        st.markdown(
+            '<div class="alternativas-html">'
+            + "".join(f"<p><b>{k})</b> {q.alternativas[k]}</p>" for k in labels)
+            + "</div>",
+            unsafe_allow_html=True,
+        )
         escolha = st.radio(
-            "Alternativas",
+            "Sua resposta",
             options=labels,
-            format_func=lambda k: f"{k}) {q.alternativas[k]}",
+            horizontal=True,
+            format_func=lambda k: k,
             index=idx,
             key=f"resp_{sess.sessao_id}_{sess.indice}",
         )
@@ -588,7 +600,7 @@ elif pagina == "Simulado":
         render_feedback_resultado(resultado.get("detalhe") or [])
         if not det.empty:
             st.plotly_chart(
-                fig_radar_disciplinas(carregar_historico(usuario_id=usuario_id), template, tc),
+                fig_radar_disciplinas(carregar_historico(usuario_id=usuario_id, cargo=cargo_alvo), template, tc),
                 width=W,
                 key="resultado_radar",
             )
@@ -631,12 +643,13 @@ elif pagina == "Plano de estudo":
             foco.get("disciplina"),
             foco.get("topico"),
             n=int(plano.get("questoes_por_dia") or 20),
+            cargo=cargo_alvo,
         )
         st.dataframe(preparar_tabela(pd.DataFrame(sug)), width=W, hide_index=True, height=320)
 
 elif pagina == "Banco de questões":
     st.caption(
-        "Consulta ao banco didático. Importação e reimportação ficam na página "
+        "Consulta ao banco de questões reais. Importação e reimportação ficam na página "
         "Administração (só o master)."
     )
     df = read_sql(
@@ -644,6 +657,7 @@ elif pagina == "Banco de questões":
         SELECT id, ano, banca, disciplina, topico, dificuldade, peso, prova_ref, cargo,
                substr(enunciado, 1, 140) AS enunciado
         FROM questoes
+        WHERE ativo = 1
         ORDER BY ano DESC, disciplina, id
         """
     )
@@ -663,8 +677,7 @@ elif pagina == "Banco de questões":
         if peso_f != "Todos":
             view = view[view["peso"] == peso_f]
     st.caption(
-        "Questões didáticas originais no estilo da banca. "
-        "Enunciados oficiais são protegidos por direitos autorais."
+        "Questões reais de provas anteriores do TRT4 (FCC), com gabarito definitivo."
     )
     st.dataframe(preparar_tabela(view), width=W, hide_index=True, height=320)
     if not view.empty:
@@ -686,6 +699,6 @@ elif pagina == "Banco de questões":
         if questao:
             st.markdown(f'<div class="questao-box">{questao["enunciado"]}</div>', unsafe_allow_html=True)
             for letra, campo in (("A", "alt_a"), ("B", "alt_b"), ("C", "alt_c"), ("D", "alt_d"), ("E", "alt_e")):
-                st.write(f"**{letra})** {questao[campo]}")
+                st.markdown(f"**{letra})** {questao[campo]}", unsafe_allow_html=True)
             if st.toggle("Mostrar gabarito", value=False):
                 st.success(f"Gabarito: {questao['gabarito']}")

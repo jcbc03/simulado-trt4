@@ -69,9 +69,7 @@ def banca_visivel(valor) -> str:
     texto = "" if valor is None else str(valor).strip()
     if not texto or texto.lower() == "none":
         return "—"
-    # Banco didático: não exibir "FCC" nem marcas de estilo; apenas fontes reais terão banca
-    if texto.lower() == "fcc":
-        return "—"
+    # Mostrar a banca real (ex.: FCC)
     return texto
 
 
