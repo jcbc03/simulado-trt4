@@ -16,6 +16,8 @@ from typing import Any
 
 from modules.config import ligado, valor
 from modules.db import connect
+from modules.historico import format_tempo
+from modules.apresentacao import fmt_pct
 
 try:
     from dotenv import load_dotenv
@@ -525,8 +527,8 @@ def _fallback_insights(
     palavra = "resposta" if n_resp == 1 else "respostas"
     partes = [
         (
-            f"Acerto geral de {resumo.get('pct_acerto', 0)}% em {n_resp} {palavra}, "
-            f"com tempo médio de {resumo.get('tempo_medio', 0)} s."
+            f"Acerto geral de {fmt_pct(resumo.get('pct_acerto', 0))} em {n_resp} {palavra}, "
+            f"com tempo médio de {format_tempo(float(resumo.get('tempo_medio') or 0))}."
         )
     ]
     criticos_reais = [c for c in criticos if int(c.get("total") or 0) > 0]
@@ -534,14 +536,14 @@ def _fallback_insights(
         c = criticos_reais[0]
         partes.append(
             f"Maior gargalo: {c.get('disciplina')} / {c.get('topico')} "
-            f"({c.get('pct_acerto')}% de acerto, {c.get('tempo_medio')} s)."
+            f"({fmt_pct(c.get('pct_acerto'))} de acerto, {format_tempo(float(c.get('tempo_medio') or 0))})."
         )
     com_tentativa = [linha for linha in disciplinas if int(linha.get("total") or 0) > 0]
     if com_tentativa:
         pior = min(com_tentativa, key=lambda linha: float(linha.get("pct_acerto") or 0))
         partes.append(
             f"Disciplina mais fraca nesta amostra: {pior.get('disciplina')} "
-            f"({pior.get('pct_acerto')}%)."
+            f"({fmt_pct(pior.get('pct_acerto'))})."
         )
     partes.append("Próximo passo: refaça o tópico crítico em blocos curtos e cronometrados.")
     return " ".join(partes)

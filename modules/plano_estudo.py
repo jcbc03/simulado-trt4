@@ -11,9 +11,18 @@ from modules.db import connect
 
 TRILHAS = {
     "básico": "Fundamentos e legislação literal; 40–60 min/dia; foco em definição e princípios.",
-    "intermediário": "Casos típicos FCC; 60–90 min/dia; misturar teoria + 15–20 questões.",
-    "avançado": "Simulados cronometrados e revisão espaçada; 90–120 min/dia; erro zero em básicos.",
+    "intermediário": "Casos no estilo da banca; 60–90 min/dia; misturar teoria e 15–20 questões.",
+    "avançado": "Simulados cronometrados e revisão espaçada; 90–120 min/dia.",
 }
+_ATIVIDADES = (
+    "Leia o ponto central e resolva um bloco curto.",
+    "Refaça só o que errou, sem abrir matéria nova.",
+    "Faça um simulado cronometrado deste tópico.",
+    "Explique o gabarito em voz alta e anote a regra.",
+    "Misture este tópico com outro da mesma disciplina.",
+    "Revise o resumo do dia e feche com 10 questões.",
+    "Descanse a teoria e só treine tempo de prova.",
+)
 
 
 def _nivel(pct: float) -> str:
@@ -77,7 +86,7 @@ def gerar_plano(df: pd.DataFrame, dias: int = 14, questoes_por_dia: int = 20) ->
                 "foco_disciplina": item["disciplina"],
                 "foco_topico": item["topico"],
                 "trilha": item.get("trilha", nivel),
-                "atividade": TRILHAS.get(item.get("trilha", nivel), TRILHAS["básico"]),
+                "atividade": _ATIVIDADES[i % len(_ATIVIDADES)],
                 "revisao_espacada": (
                     f"{revisao['disciplina']} / {revisao['topico']}" if revisao else None
                 ),

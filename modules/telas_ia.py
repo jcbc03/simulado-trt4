@@ -252,9 +252,4 @@ def _mostrar(out: dict[str, Any] | None) -> None:
         else:
             st.caption(f"Gerado pelo Gemini.{extra}")
     elif dados.get("erro"):
-        st.warning(
-            "O Gemini não respondeu agora; mostrei o texto local. "
-            f"Detalhe: {dados['erro']}"
-        )
-    else:
-        st.caption("Modo local, sem consulta ao Gemini.")
+        st.warning(dados["erro"])
