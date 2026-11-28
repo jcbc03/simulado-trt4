@@ -8,12 +8,12 @@ from __future__ import annotations
 import concurrent.futures
 import hashlib
 import json
-import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from modules.config import ligado, valor
 from modules.db import connect
 
 try:
@@ -201,18 +201,15 @@ def _local(texto: str) -> dict[str, Any]:
 
 
 def _habilitada() -> bool:
-    bruto = os.getenv("IA_ENABLED")
-    if bruto is None or not bruto.strip():
-        return True
-    return bruto.strip().lower() in {"1", "true", "yes", "on", "sim"}
+    return ligado("IA_ENABLED", padrao=True)
 
 
 def _chave() -> str:
-    return (os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
+    return valor("GOOGLE_API_KEY", "GEMINI_API_KEY")
 
 
 def _modelo() -> tuple[str, bool]:
-    bruto = (os.getenv("GEMINI_MODEL") or _MODELO_PADRAO).strip().strip('"').strip("'")
+    bruto = (valor("GEMINI_MODEL") or _MODELO_PADRAO).strip().strip('"').strip("'")
     if not bruto:
         return _MODELO_PADRAO, False
     if bruto.lower().startswith("gemini-2.0-flash"):
@@ -272,10 +269,9 @@ def _marcar_falha(chave: str) -> None:
 
 def _erro_publico(exc: BaseException) -> str:
     msg = str(exc).replace("\n", " ")
-    for nome in ("GOOGLE_API_KEY", "GEMINI_API_KEY"):
-        valor = os.getenv(nome) or ""
-        if valor and valor in msg:
-            msg = msg.replace(valor, "***")
+    chave = _chave()
+    if chave and chave in msg:
+        msg = msg.replace(chave, "***")
     return msg[:180]
 
 

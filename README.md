@@ -42,7 +42,7 @@ Ou duplo clique em `run.bat`. Abre em http://localhost:8600
 
 O app abre em uma tela de login. Cada pessoa tem seu próprio histórico, análise e plano de estudo.
 
-- **Entrar** aceita usuário (`ana.souza`), telefone (`(51) 99812-4477`) ou nome completo.
+- **Entrar** aceita usuário, telefone ou nome completo.
 - **Criar conta** pede nome completo, telefone (DDD + número) e senha (mínimo 6 caracteres).
 - Senhas são gravadas com **PBKDF2-HMAC-SHA256** (260 mil iterações + salt por usuário) — nunca em texto puro.
 - Após 5 tentativas erradas o login fica bloqueado por 30 segundos.
@@ -66,9 +66,10 @@ Página na barra lateral com três abas:
 
 ### Usuários de demonstração
 
-Criados automaticamente na primeira execução (senha de todos: `simulado123`,
-resposta de segurança: `rex`). Troque ou remova antes de expor o app fora da sua
-máquina.
+Não são criados por padrão. Para popular o banco local com as 10 contas abaixo,
+defina `SEED_DEMO_USERS=1` no `.env` (ou em `st.secrets`) e reinicie o app com a
+tabela `usuarios` vazia. Senha de todos: `simulado123`. Resposta de segurança:
+`rex`. Não ative isso em um app público — cada pessoa cria a própria conta na aba **Criar conta**.
 
 | Usuário | Nome completo | Telefone |
 | --- | --- | --- |
@@ -102,12 +103,30 @@ Sem chave, sem o pacote `google-genai`, ou com `IA_ENABLED=0`, esses blocos most
 3. Deixe `GEMINI_MODEL=gemini-2.5-flash`. O `gemini-2.0-flash` foi encerrado em junho de 2026 e o app não o usa como padrão.
 4. Reinicie o Streamlit (`streamlit run app.py` ou `run.bat`).
 
+No Streamlit Community Cloud, coloque as mesmas chaves em **Advanced settings → Secrets** (nível raiz). O app lê `os.environ` e, se faltar, `st.secrets`.
+
 Respostas iguais ficam em `ia_cache` no SQLite, para não repetir a mesma consulta.
+
+## Publicar no Streamlit Community Cloud
+
+O app precisa de Python, Streamlit e SQLite — não roda no GitHub Pages. No [Community Cloud](https://share.streamlit.io):
+
+1. New app → repositório `jcbc03/simulado-trt4`, branch `main`, arquivo principal `app.py`.
+2. Advanced settings: Python **3.12** (padrão da plataforma; 3.11+ também serve).
+3. Secrets no nível raiz (viram variável de ambiente):
+
+```toml
+GOOGLE_API_KEY = "sua-chave"
+GEMINI_MODEL = "gemini-2.5-flash"
+```
+
+Não defina `SEED_DEMO_USERS` (ou use `0`). Sem a chave da IA, o app cai no modo local. Cada pessoa cria a própria conta na aba **Criar conta**. O banco SQLite no Community Cloud é efêmero: histórico e contas podem sumir se o app for reiniciado ou redeployado.
 
 ## Estrutura
 
 - `app.py` — interface Streamlit
-- `modules/auth.py` — hash de senha, login, cadastro, recuperação e usuários iniciais
+- `modules/auth.py` — hash de senha, login, cadastro, recuperação e seed opcional de usuários demo
+- `modules/config.py` — leitura de ambiente e `st.secrets`
 - `modules/telas_auth.py` — telas de login, cadastro e recuperação de senha
 - `modules/telas_perfil.py` — página Meu perfil (dados, senha e pergunta de segurança)
 - `modules/ia_gemini.py` — Gemini opcional, cache e fallback local

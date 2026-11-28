@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from modules.config import ligado
 from modules.db import connect
 
 ITERACOES = 260_000
@@ -370,7 +371,13 @@ def listar_usuarios(db_path: Path | None = None) -> list[dict[str, Any]]:
 
 
 def garantir_usuarios_iniciais(db_path: Path | None = None) -> int:
-    """Cria os 10 usuários de demonstração se a tabela estiver vazia."""
+    """Cria os 10 usuários de demonstração se a tabela estiver vazia.
+
+    Só roda com SEED_DEMO_USERS=1 no ambiente ou em st.secrets (padrão: off).
+    O cadastro normal (criar_usuario) não depende disso.
+    """
+    if not ligado("SEED_DEMO_USERS", padrao=False):
+        return 0
     with connect(db_path) as conn:
         existentes = int(conn.execute("SELECT COUNT(*) AS c FROM usuarios").fetchone()["c"])
         if existentes:
