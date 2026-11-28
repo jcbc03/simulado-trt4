@@ -69,8 +69,6 @@ def banca_visivel(valor) -> str:
     texto = "" if valor is None else str(valor).strip()
     if not texto or texto.lower() == "none":
         return "—"
-    if "fcc" in texto.lower():
-        return "Estilo FCC"
     return texto
 
 

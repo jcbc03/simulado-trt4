@@ -31,6 +31,7 @@ class QuestaoSessao:
     ano: int | None
     banca: str
     prova_ref: str | None
+    cargo: str | None = None
     resposta: str | None = None
     tempo_segundos: float = 0.0
     marcada_revisao: bool = False
@@ -68,8 +69,9 @@ def _rows_to_questoes(rows) -> list[QuestaoSessao]:
                 peso=int(r["peso"]),
                 tempo_medio_esperado=int(r["tempo_medio_esperado"] or 90),
                 ano=r["ano"],
-                banca=r["banca"] or "FCC",
+                banca=r["banca"] or "",
                 prova_ref=r["prova_ref"],
+                cargo=r["cargo"],
             )
         )
     return out
@@ -89,6 +91,15 @@ def listar_disciplinas(db_path=None) -> list[str]:
             "SELECT DISTINCT disciplina FROM questoes ORDER BY disciplina"
         ).fetchall()
     return [r["disciplina"] for r in rows]
+
+
+def listar_cargos(db_path=None) -> list[str]:
+    """Retorna lista de cargos distintos do banco de questões."""
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT cargo FROM questoes WHERE cargo IS NOT NULL AND cargo != '' ORDER BY cargo"
+        ).fetchall()
+    return [r["cargo"] for r in rows]
 
 
 def _amostrar(conn, where: str, params: tuple, n: int) -> list:
@@ -115,6 +126,13 @@ def _completar(conn, atuais: list, where: str, params: tuple, n: int, excluir: s
     return out
 
 
+def _cargo_where(cargo_alvo: str | None) -> tuple[str, tuple]:
+    """Retorna cláusula WHERE e parâmetros para filtrar por cargo."""
+    if cargo_alvo:
+        return "cargo = ?", (cargo_alvo,)
+    return "1=1", ()
+
+
 def criar_sessao(
     modo: str = "completo",
     *,
@@ -124,33 +142,36 @@ def criar_sessao(
     db_path=None,
     seed: int | None = None,
     usuario_id: int | None = None,
+    cargo_alvo: str | None = None,
 ) -> SessaoSimulado:
     if seed is not None:
         random.seed(seed)
     sessao_id = str(uuid.uuid4())
     with connect(db_path) as conn:
+        cargo_where, cargo_params = _cargo_where(cargo_alvo)
+
         if modo == "completo":
-            gerais = _amostrar(conn, "peso = 1", (), 30)
+            gerais = _amostrar(conn, f"peso = 1 AND {cargo_where}", cargo_params, 30)
             if len(gerais) < 30:
-                gerais = _completar(conn, gerais, "1=1", (), 30)
-            especificas = _amostrar(conn, "peso = 2", (), 30)
+                gerais = _completar(conn, gerais, f"1=1 AND {cargo_where}", cargo_params, 30)
+            especificas = _amostrar(conn, f"peso = 2 AND {cargo_where}", cargo_params, 30)
             # se faltam específicas, completa com qualquer questão fora das gerais
             if len(especificas) < 30:
                 ids_gerais = {r["id"] for r in gerais}
-                especificas = _completar(conn, especificas, "1=1", (), 30, excluir=ids_gerais)
+                especificas = _completar(conn, especificas, f"1=1 AND {cargo_where}", cargo_params, 30, excluir=ids_gerais)
             rows = list(gerais) + list(especificas)
             random.shuffle(rows)
         elif modo == "disciplina":
             if not disciplina:
                 raise ValueError("disciplina obrigatória")
-            rows = _amostrar(conn, "disciplina = ?", (disciplina,), 20)
+            rows = _amostrar(conn, f"disciplina = ? AND {cargo_where}", (disciplina,) + cargo_params, 20)
         elif modo == "prova_antiga":
             if not ano:
                 raise ValueError("ano obrigatório")
-            gerais = _amostrar(conn, "ano = ? AND peso = 1", (ano,), 30)
-            especificas = _amostrar(conn, "ano = ? AND peso = 2", (ano,), 30)
+            gerais = _amostrar(conn, f"ano = ? AND peso = 1 AND {cargo_where}", (ano,) + cargo_params, 30)
+            especificas = _amostrar(conn, f"ano = ? AND peso = 2 AND {cargo_where}", (ano,) + cargo_params, 30)
             if len(gerais) + len(especificas) < 10:
-                rows = _amostrar(conn, "ano = ?", (ano,), 60)
+                rows = _amostrar(conn, f"ano = ? AND {cargo_where}", (ano,) + cargo_params, 60)
             else:
                 rows = list(gerais) + list(especificas)
                 random.shuffle(rows)
@@ -161,22 +182,30 @@ def criar_sessao(
                 f"""
                 SELECT q.* FROM questoes q
                 JOIN historico h ON h.id_questao = q.id
-                WHERE h.correta = 0 {filtro_usuario}
+                WHERE h.correta = 0 {filtro_usuario} AND q.{cargo_where}
                 GROUP BY q.id
                 ORDER BY COUNT(*) DESC, MAX(h.data_hora) DESC
                 LIMIT 30
                 """,
-                params,
+                params + cargo_params,
             ).fetchall()
             if not rows:
-                rows = _amostrar(conn, "1=1", (), 15)
+                rows = _amostrar(conn, f"1=1 AND {cargo_where}", cargo_params, 15)
         elif modo == "revisao":
-            rows = _amostrar(conn, "1=1", (), 15)
+            rows = _amostrar(conn, f"1=1 AND {cargo_where}", cargo_params, 15)
         else:
             raise ValueError(f"modo desconhecido: {modo}")
 
         rows = list(rows)
-        if quantidade is not None:
+        # Fallback: se não há questões para o cargo, usa todas
+        if not rows and cargo_alvo:
+            rows = _amostrar(conn, "1=1", (), 60)
+            if quantidade is not None:
+                n = max(1, int(quantidade))
+                if len(rows) > n:
+                    random.shuffle(rows)
+                    rows = rows[:n]
+        elif quantidade is not None:
             n = max(1, int(quantidade))
             if len(rows) > n:
                 random.shuffle(rows)

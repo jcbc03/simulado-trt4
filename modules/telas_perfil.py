@@ -1,4 +1,4 @@
-"""Tela de perfil: dados da conta, troca de senha e pergunta de segurança."""
+"""Tela de perfil: dados da conta, troca de senha, pergunta de segurança e cargo-alvo."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from modules import auth
+from modules.simulador import listar_cargos
 from modules.telas_auth import iniciais
 
 
@@ -133,6 +134,43 @@ def _aba_seguranca(perfil: dict) -> None:
     st.rerun()
 
 
+def _aba_cargo_alvo(perfil: dict) -> None:
+    _mostrar_flash("cargo_alvo")
+
+    st.caption(
+        "Selecione seu cargo-alvo para filtrar simulados para questões desse cargo. "
+        "Deixe vazio para usar todas as questões."
+    )
+
+    cargos = listar_cargos()
+    opcoes = [""] + cargos
+    atual = perfil.get("cargo_alvo") or ""
+    try:
+        idx = opcoes.index(atual)
+    except ValueError:
+        idx = 0
+
+    with st.form("form_cargo_alvo", border=False):
+        cargo = st.selectbox(
+            "Cargo-alvo",
+            opcoes,
+            index=idx,
+            format_func=lambda c: c if c else "— (todos os cargos)",
+            help="Simulados priorizarão questões deste cargo. Se houver poucas, usa todas.",
+        )
+        salvar = st.form_submit_button("Salvar cargo-alvo", type="primary", width="stretch")
+
+    if not salvar:
+        return
+    try:
+        auth.atualizar_cargo_alvo(perfil["id"], cargo if cargo else None)
+    except ValueError as e:
+        st.error(str(e))
+        return
+    _flash("cargo_alvo", "Cargo-alvo atualizado.", "🎯")
+    st.rerun()
+
+
 def render_perfil(usuario: dict) -> None:
     perfil = auth.perfil_completo(usuario["id"])
     if not perfil:
@@ -142,8 +180,8 @@ def render_perfil(usuario: dict) -> None:
     st.subheader("Meu perfil")
     _cabecalho(perfil)
 
-    aba_dados, aba_senha, aba_seguranca = st.tabs(
-        ["Dados da conta", "Trocar senha", "Pergunta de segurança"]
+    aba_dados, aba_senha, aba_seguranca, aba_cargo = st.tabs(
+        ["Dados da conta", "Trocar senha", "Pergunta de segurança", "Cargo-alvo"]
     )
     with aba_dados:
         _aba_dados(perfil)
@@ -151,3 +189,5 @@ def render_perfil(usuario: dict) -> None:
         _aba_senha(perfil)
     with aba_seguranca:
         _aba_seguranca(perfil)
+    with aba_cargo:
+        _aba_cargo_alvo(perfil)

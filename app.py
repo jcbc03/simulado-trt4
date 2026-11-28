@@ -21,11 +21,10 @@ from modules.analise import (
     resumo_geral,
     top_criticos,
 )
-from modules.apresentacao import banca_visivel, fmt_pct, n_em_branco, preparar_tabela
-from modules.auth import garantir_usuarios_iniciais
-from modules.config import valor
-from modules.db import DB_PATH, connect, count_questoes, init_db
-from modules.historico import format_tempo, importar_upload, limpar_historico
+from modules.apresentacao import banca_visivel, fmt_pct, fmt_num, n_em_branco, preparar_tabela
+from modules.auth import eh_master, garantir_master, garantir_usuarios_iniciais
+from modules.db import count_questoes, init_db, read_sql
+from modules.historico import format_tempo, limpar_historico
 from modules.importar_questoes import importar_padrao
 from modules.plano_estudo import gerar_plano, plano_para_dataframe, sugerir_questoes
 from modules.simulador import (
@@ -41,6 +40,7 @@ from modules.simulador import (
     registrar_tempo,
     responder,
 )
+from modules.telas_admin import render_admin
 from modules.telas_auth import encerrar_sessao, iniciais, render_auth
 from modules.telas_ia import (
     limpar_estado_ia,
@@ -63,14 +63,20 @@ W = "stretch"
 
 def bootstrap() -> None:
     init_db()
+    garantir_master()
     garantir_usuarios_iniciais()
+    # Só popula questões se o banco estiver vazio — nunca apaga usuarios/historico.
     if count_questoes() == 0:
         json_path = ROOT / "data" / "questoes_iniciais.json"
         if not json_path.exists():
             from scripts.gerar_questoes import main as gerar
 
             gerar()
-        importar_padrao(regenerar_json=False)
+        importar_padrao(
+            regenerar_json=False,
+            limpar_questoes=False,
+            limpar_historico=False,
+        )
 
 
 def load_css() -> None:
@@ -271,8 +277,6 @@ if st.session_state["usuario"] is None:
     render_auth()
     st.stop()
 
-apply_theme(st.session_state["tema"])
-
 usuario = st.session_state["usuario"]
 usuario_id = int(usuario["id"])
 
@@ -299,10 +303,15 @@ with st.sidebar:
         "Aparência",
         ["Claro", "Escuro"],
         horizontal=True,
-        index=0 if st.session_state["tema"] == "Claro" else 1,
+        index=0 if st.session_state.get("tema", "Claro") == "Claro" else 1,
         help="Tema claro (papel) ou escuro (tinta profunda).",
+        key="tema_radio",
     )
-    st.session_state["tema"] = tema
+    # Atualiza o tema apenas se mudou, para evitar reruns desnecessários
+    if st.session_state.get("tema") != tema:
+        st.session_state["tema"] = tema
+        st.rerun()
+    admin = eh_master(usuario)
     paginas = [
         "Dashboard",
         "Simulado",
@@ -311,6 +320,8 @@ with st.sidebar:
         "Banco de questões",
         "Meu perfil",
     ]
+    if admin:
+        paginas.append("Administração")
     pagina_url = st.query_params.get("pagina", "Dashboard")
     if isinstance(pagina_url, list):
         pagina_url = pagina_url[0] if pagina_url else "Dashboard"
@@ -340,11 +351,6 @@ with st.sidebar:
     st.divider()
     render_status_ia()
     st.metric("Questões no banco", count_questoes())
-    admin = valor("ADMIN_USUARIO").casefold() == str(usuario.get("usuario") or "").casefold() and bool(valor("ADMIN_USUARIO"))
-    if admin and st.button("Reimportar banco padrão"):
-        n = importar_padrao(regenerar_json=True)
-        st.success(f"Importadas {n} questões")
-        st.rerun()
     if st.checkbox("Quero limpar meu histórico", key="confirmar_limpar"):
         if st.button("Limpar meu histórico"):
             n = limpar_historico(usuario_id=usuario_id)
@@ -352,7 +358,8 @@ with st.sidebar:
             st.warning(f"Histórico limpo ({n} registros)")
             st.rerun()
 
-apply_theme(tema)
+# Aplica o tema uma única vez após a sidebar
+apply_theme(st.session_state.get("tema", "Claro"))
 template = st.session_state.get("plotly_template", "plotly_white")
 tc = st.session_state.get("theme_colors")
 
@@ -360,12 +367,19 @@ if pagina == "Meu perfil":
     render_perfil(usuario)
     st.stop()
 
+if pagina == "Administração":
+    if not eh_master(usuario):
+        st.error("Ação restrita ao administrador.")
+        st.stop()
+    render_admin(usuario)
+    st.stop()
+
 st.markdown(
     """
     <div class="hero">
-      <span class="badge">TRT4 · Fundação Carlos Chagas</span>
+      <span class="badge">TRT4</span>
       <h1>Simulador de Provas TRT4</h1>
-      <p>Treino offline no estilo da banca: 30 gerais (peso 1) + 30 específicas (peso 2),
+      <p>Treino offline: 30 gerais (peso 1) + 30 específicas (peso 2),
       cronômetro por questão, mapa de gargalos e plano de nivelamento personalizado.</p>
     </div>
     """,
@@ -437,12 +451,14 @@ elif pagina == "Simulado":
         )
         if st.button("Iniciar", type="primary"):
             try:
+                cargo_alvo = usuario.get("cargo_alvo") if usuario.get("cargo_alvo") else None
                 st.session_state["sessao"] = criar_sessao(
                     modo,
                     disciplina=disc,
                     ano=ano,
                     quantidade=int(quantidade),
                     usuario_id=usuario_id,
+                    cargo_alvo=cargo_alvo,
                 )
                 limpar_estado_ia()
                 st.session_state["resultado"] = None
@@ -557,7 +573,7 @@ elif pagina == "Simulado":
     if resultado:
         st.success(
             f"Acertos: {resultado['acertos']}/{resultado['total']} "
-            f"({fmt_pct(resultado['pct_acerto'])}) · Pontos: {resultado['pontos']}/{resultado['pontos_max']} "
+            f"({fmt_pct(resultado['pct_acerto'])}) · Pontos: {fmt_num(resultado['pontos'])}/{fmt_num(resultado['pontos_max'])} "
             f"({fmt_pct(resultado['pct_pontos'])}) · Tempo: {format_tempo(resultado['tempo_total'])}"
         )
         if resultado.get("respondidas", 0) < resultado["total"]:
@@ -615,45 +631,33 @@ elif pagina == "Plano de estudo":
         st.dataframe(preparar_tabela(pd.DataFrame(sug)), width=W, hide_index=True, height=320)
 
 elif pagina == "Banco de questões":
-    if admin:
-        st.subheader("Importar questões (JSON ou Excel)")
-        up = st.file_uploader(
-            "Envie um arquivo JSON ou Excel com questões obtidas legalmente",
-            type=["json", "xlsx"],
-            help="Arquivo próprio, até 200 MB.",
-        )
-        if up and st.button("Importar arquivo"):
-            try:
-                n = importar_upload(up)
-                st.success(f"Banco agora com {n} questões")
-                st.rerun()
-            except Exception as e:
-                st.error(str(e))
-
-    with connect() as conn:
-        df = pd.read_sql_query(
-            """
-            SELECT id, ano, banca, disciplina, topico, dificuldade, peso, prova_ref, cargo,
-                   substr(enunciado, 1, 140) AS enunciado
-            FROM questoes
-            ORDER BY ano DESC, disciplina, id
-            """,
-            conn,
-        )
+    st.caption(
+        "Consulta ao banco didático. Importação e reimportação ficam na página "
+        "Administração (só o master)."
+    )
+    df = read_sql(
+        """
+        SELECT id, ano, banca, disciplina, topico, dificuldade, peso, prova_ref, cargo,
+               substr(enunciado, 1, 140) AS enunciado
+        FROM questoes
+        ORDER BY ano DESC, disciplina, id
+        """
+    )
     f1, f2, f3 = st.columns(3)
-    anos = ["Todos"] + sorted([int(a) for a in df["ano"].dropna().unique()], reverse=True)
+    anos = ["Todos"] + sorted([int(a) for a in df["ano"].dropna().unique()], reverse=True) if not df.empty else ["Todos"]
     ano_f = f1.selectbox("Ano", anos)
-    discs = ["Todas"] + sorted(df["disciplina"].unique().tolist())
+    discs = ["Todas"] + sorted(df["disciplina"].unique().tolist()) if not df.empty else ["Todas"]
     disc_f = f2.selectbox("Disciplina", discs)
     pesos = ["Todos", 1, 2]
     peso_f = f3.selectbox("Peso", pesos)
     view = df.copy()
-    if ano_f != "Todos":
-        view = view[view["ano"] == ano_f]
-    if disc_f != "Todas":
-        view = view[view["disciplina"] == disc_f]
-    if peso_f != "Todos":
-        view = view[view["peso"] == peso_f]
+    if not view.empty:
+        if ano_f != "Todos":
+            view = view[view["ano"] == ano_f]
+        if disc_f != "Todas":
+            view = view[view["disciplina"] == disc_f]
+        if peso_f != "Todos":
+            view = view[view["peso"] == peso_f]
     st.caption(
         "Questões didáticas originais no estilo da banca. "
         "Enunciados oficiais são protegidos por direitos autorais."
@@ -665,6 +669,8 @@ elif pagina == "Banco de questões":
             for row in view.itertuples(index=False)
         }
         escolhida = st.selectbox("Ver questão", list(rotulos), format_func=lambda i: rotulos[i])
+        from modules.db import connect
+
         with connect() as conn:
             questao = conn.execute(
                 """

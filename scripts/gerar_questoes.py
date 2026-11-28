@@ -720,7 +720,7 @@ def build() -> list[dict]:
     extras: list[dict] = []
     templates = [
         (
-            "Sobre {tema}, assinale a alternativa correta no estilo de cobrança FCC.",
+            "Sobre {tema}, assinale a alternativa correta.",
             "Língua Portuguesa",
             "Interpretação de texto",
             1,

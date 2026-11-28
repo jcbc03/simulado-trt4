@@ -99,11 +99,13 @@ def top_criticos(df: pd.DataFrame, n: int = 10) -> pd.DataFrame:
 
 def _style_fig(fig, template: str = "plotly_white", colors: dict | None = None):
     c = colors or {}
+    font_color = c.get("font", "#152033")
     fig.update_layout(
         template=template,
         paper_bgcolor=c.get("paper", "rgba(0,0,0,0)"),
         plot_bgcolor=c.get("plot", "rgba(0,0,0,0)"),
-        font=dict(color=c.get("font", "#152033"), family="Instrument Sans, Segoe UI, sans-serif"),
+        font=dict(color=font_color, family="Instrument Sans, Segoe UI, sans-serif"),
+        title=dict(font=dict(color=font_color)),
         margin=dict(l=40, r=24, t=56, b=40),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
     )

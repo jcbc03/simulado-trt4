@@ -40,7 +40,7 @@ def gerar_plano(df: pd.DataFrame, dias: int = 14, questoes_por_dia: int = 20) ->
 
     if criticos.empty:
         foco = [
-            {"disciplina": "Língua Portuguesa", "topico": "Interpretação de texto", "motivo": "alta frequência FCC"},
+            {"disciplina": "Língua Portuguesa", "topico": "Interpretação de texto", "motivo": "alta frequência em provas"},
             {"disciplina": "Matemática e Raciocínio Lógico", "topico": "Lógica proposicional", "motivo": "peso em gerais"},
             {"disciplina": "Direito do Trabalho", "topico": "Jornada", "motivo": "específico de alto peso"},
         ]

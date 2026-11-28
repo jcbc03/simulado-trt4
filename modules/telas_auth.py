@@ -1,4 +1,4 @@
-"""Telas de autenticação: login e cadastro de usuário."""
+"""Telas de autenticação: login e recuperação de senha (cadastro só pelo master)."""
 from __future__ import annotations
 
 import time
@@ -198,57 +198,6 @@ def _tela_recuperar() -> None:
     st.rerun()
 
 
-def _tela_cadastro() -> None:
-    with st.form("form_cadastro", border=False):
-        nome = st.text_input(
-            "Nome completo", placeholder="Maria Silva Andrade", autocomplete="name"
-        )
-        telefone = st.text_input(
-            "Telefone (com DDD)", placeholder="(51) 99812-4477", autocomplete="tel"
-        )
-        st.caption(f"A senha precisa ter pelo menos {auth.SENHA_MIN} caracteres.")
-        senha = st.text_input(
-            "Senha",
-            type="password",
-            autocomplete="new-password",
-        )
-        senha2 = st.text_input("Confirmar senha", type="password", autocomplete="new-password")
-        st.caption(
-            "A pergunta de segurança é a única forma de recuperar a senha, "
-            "porque o app não envia e-mail. Escolha uma resposta estável."
-        )
-        pergunta = st.selectbox(
-            "Pergunta de segurança",
-            auth.PERGUNTAS_SEGURANCA,
-            help="Escolha algo que só você saiba e que não mude com o tempo.",
-        )
-        resposta = st.text_input(
-            "Resposta",
-            autocomplete="off",
-            help="Usada para recuperar a senha. Não diferencia maiúsculas, acentos nem espaços extras.",
-        )
-        criar = st.form_submit_button("Criar conta", type="primary", width="stretch")
-
-    if not criar:
-        return
-    try:
-        if senha != senha2:
-            raise ValueError("As senhas não conferem.")
-        usuario = auth.criar_usuario(
-            nome, telefone, senha, pergunta=pergunta, resposta=resposta
-        )
-    except ValueError as e:
-        st.error(str(e))
-        return
-
-    iniciar_sessao(usuario)
-    st.toast(
-        f"Conta criada. Seu usuário é {usuario['usuario']} — guarde para entrar de novo.",
-        icon="✅",
-    )
-    st.rerun()
-
-
 def _lista_demo() -> None:
     if not auth.contar_usuarios():
         return
@@ -275,7 +224,7 @@ def render_auth() -> None:
         <div class="hero">
           <span class="badge">Simulador TRT4</span>
           <h1>Simulador de Provas TRT4</h1>
-          <p>Entre para continuar seus simulados, ou crie sua conta em segundos.
+          <p>Entre com o usuário criado pelo administrador.
           Seu histórico, tempo por questão e plano de estudo ficam salvos no seu perfil.</p>
         </div>
         """,
@@ -284,10 +233,7 @@ def render_auth() -> None:
 
     st.markdown('<div class="auth-wrap">', unsafe_allow_html=True)
     with st.container(border=True, key="auth_card"):
-        aba_login, aba_cadastro = st.tabs(["Entrar", "Criar conta"])
-        with aba_login:
-            _tela_login()
-        with aba_cadastro:
-            _tela_cadastro()
+        st.subheader("Entrar")
+        _tela_login()
     _lista_demo()
     st.markdown("</div>", unsafe_allow_html=True)

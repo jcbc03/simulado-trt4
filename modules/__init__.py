@@ -1,1 +1,1 @@
-"""Simulador TRT4 FCC — módulos do núcleo."""
+"""Simulador TRT4 — módulos do núcleo."""

@@ -1,7 +1,8 @@
-"""Autenticação local em SQLite: cadastro, login e usuários iniciais.
+"""Autenticação: cadastro (só master), login e usuários iniciais.
 
 Senhas nunca são gravadas em texto puro: usamos PBKDF2-HMAC-SHA256 com salt
 aleatório por usuário. O login aceita usuário, telefone ou nome completo.
+Papéis: master (administração) e aluno.
 """
 from __future__ import annotations
 
@@ -14,8 +15,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from modules.config import ligado
+from modules.config import ligado, valor
 from modules.db import connect
+
+PAPEIS = ("master", "aluno")
+PAPEL_MASTER = "master"
+PAPEL_ALUNO = "aluno"
 
 ITERACOES = 260_000
 SENHA_MIN = 6
@@ -141,13 +146,35 @@ def _usuario_livre(conn, base: str) -> str:
 
 # ——— Consultas ———
 
+def _papel_de(row) -> str:
+    try:
+        papel = str(row["papel"] or PAPEL_ALUNO).strip().lower()
+    except (KeyError, IndexError, TypeError):
+        papel = PAPEL_ALUNO
+    return papel if papel in PAPEIS else PAPEL_ALUNO
+
+
 def _como_dict(row) -> dict[str, Any]:
     return {
         "id": int(row["id"]),
         "usuario": row["usuario"],
         "nome_completo": row["nome_completo"],
         "telefone": row["telefone"],
+        "papel": _papel_de(row),
+        "ativo": int(row["ativo"]) if "ativo" in row.keys() else 1,
+        "cargo_alvo": row["cargo_alvo"] if "cargo_alvo" in row.keys() else None,
     }
+
+
+def eh_master(usuario: dict[str, Any] | None) -> bool:
+    return bool(usuario) and str(usuario.get("papel") or "") == PAPEL_MASTER
+
+
+def exigir_master(usuario: dict[str, Any] | None) -> dict[str, Any]:
+    """Garante papel master no servidor. Levanta PermissionError se não for."""
+    if not eh_master(usuario):
+        raise PermissionError("Ação restrita ao administrador (master).")
+    return usuario  # type: ignore[return-value]
 
 
 def perfil_completo(usuario_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
@@ -156,7 +183,7 @@ def perfil_completo(usuario_id: int, db_path: Path | None = None) -> dict[str, A
         row = conn.execute(
             """
             SELECT id, usuario, nome_completo, telefone, criado_em, ultimo_acesso,
-                   pergunta_seguranca
+                   pergunta_seguranca, papel, ativo
             FROM usuarios WHERE id = ? AND ativo = 1
             """,
             (int(usuario_id),),
@@ -164,6 +191,7 @@ def perfil_completo(usuario_id: int, db_path: Path | None = None) -> dict[str, A
     if not row:
         return None
     dados = dict(row)
+    dados["papel"] = _papel_de(row)
     dados["tem_pergunta"] = bool(dados.pop("pergunta_seguranca", None))
     return dados
 
@@ -312,12 +340,19 @@ def criar_usuario(
     *,
     pergunta: str | None = None,
     resposta: str | None = None,
+    papel: str = PAPEL_ALUNO,
+    usuario_login: str | None = None,
+    ator: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Cadastra um usuário novo. Levanta ValueError com mensagem amigável.
 
-    pergunta e resposta são opcionais. Se omitidos, a pergunta fica vazia.
-    Se um dos dois vier, os dois são validados e gravados.
+    Cadastro público foi removido: passe ator=master (ou use garantir_master).
+    pergunta e resposta são opcionais. Se um dos dois vier, os dois são validados.
     """
+    exigir_master(ator)
+    papel_limpo = (papel or PAPEL_ALUNO).strip().lower()
+    if papel_limpo not in PAPEIS:
+        raise ValueError("Papel inválido.")
     nome = validar_nome(nome_completo)
     tel = normalizar_telefone(telefone)
     validar_senha(senha)
@@ -333,25 +368,41 @@ def criar_usuario(
     with connect(db_path) as conn:
         if conn.execute("SELECT 1 FROM usuarios WHERE telefone = ?", (tel,)).fetchone():
             raise ValueError("Este telefone já está cadastrado.")
-        usuario = _usuario_livre(conn, _slug_usuario(nome))
+        if usuario_login:
+            base = re.sub(r"[^a-z0-9._-]+", ".", usuario_login.strip().lower()).strip(".")
+            if not base:
+                raise ValueError("Informe um usuário válido.")
+            if conn.execute("SELECT 1 FROM usuarios WHERE usuario = ?", (base,)).fetchone():
+                raise ValueError("Este usuário já existe.")
+            usuario = base
+        else:
+            usuario = _usuario_livre(conn, _slug_usuario(nome))
         agora = datetime.now(timezone.utc).isoformat()
-        cur = conn.execute(
+        conn.execute(
             """
             INSERT INTO usuarios (
                 usuario, nome_completo, telefone, senha_hash, criado_em, ultimo_acesso,
-                pergunta_seguranca, resposta_hash
+                pergunta_seguranca, resposta_hash, papel, ativo
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
             """,
-            (usuario, nome, tel, hash_senha(senha), agora, agora, pergunta_valor, resposta_hash),
+            (
+                usuario,
+                nome,
+                tel,
+                hash_senha(senha),
+                agora,
+                agora,
+                pergunta_valor,
+                resposta_hash,
+                papel_limpo,
+            ),
         )
         conn.commit()
-        return {
-            "id": int(cur.lastrowid),
-            "usuario": usuario,
-            "nome_completo": nome,
-            "telefone": tel,
-        }
+        row = conn.execute(
+            "SELECT * FROM usuarios WHERE usuario = ?", (usuario,)
+        ).fetchone()
+        return _como_dict(row)
 
 
 def contar_usuarios(db_path: Path | None = None) -> int:
@@ -359,15 +410,174 @@ def contar_usuarios(db_path: Path | None = None) -> int:
         return int(conn.execute("SELECT COUNT(*) AS c FROM usuarios").fetchone()["c"])
 
 
-def listar_usuarios(db_path: Path | None = None) -> list[dict[str, Any]]:
+def listar_usuarios(
+    db_path: Path | None = None,
+    *,
+    ator: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    if ator is not None:
+        exigir_master(ator)
     with connect(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT id, usuario, nome_completo, telefone, criado_em, ultimo_acesso
+            SELECT id, usuario, nome_completo, telefone, criado_em, ultimo_acesso,
+                   ativo, papel
             FROM usuarios ORDER BY nome_completo
             """
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [_como_dict(r) | {
+        "criado_em": r["criado_em"],
+        "ultimo_acesso": r["ultimo_acesso"],
+    } for r in rows]
+
+
+def atualizar_usuario(
+    usuario_id: int,
+    *,
+    nome_completo: str | None = None,
+    telefone: str | None = None,
+    papel: str | None = None,
+    ativo: bool | None = None,
+    cargo_alvo: str | None = None,
+    ator: dict[str, Any] | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    exigir_master(ator)
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM usuarios WHERE id = ?", (int(usuario_id),)
+        ).fetchone()
+        if not row:
+            raise ValueError("Usuário não encontrado.")
+        nome = validar_nome(nome_completo) if nome_completo is not None else row["nome_completo"]
+        tel = normalizar_telefone(telefone) if telefone is not None else row["telefone"]
+        if telefone is not None:
+            outro = conn.execute(
+                "SELECT id FROM usuarios WHERE telefone = ? AND id <> ?",
+                (tel, int(usuario_id)),
+            ).fetchone()
+            if outro:
+                raise ValueError("Este telefone já está cadastrado.")
+        papel_novo = _papel_de(row) if papel is None else str(papel).strip().lower()
+        if papel_novo not in PAPEIS:
+            raise ValueError("Papel inválido.")
+        ativo_novo = int(row["ativo"]) if ativo is None else (1 if ativo else 0)
+        cargo_novo = row["cargo_alvo"] if cargo_alvo is None else cargo_alvo
+        conn.execute(
+            """
+            UPDATE usuarios
+            SET nome_completo = ?, telefone = ?, papel = ?, ativo = ?, cargo_alvo = ?
+            WHERE id = ?
+            """,
+            (nome, tel, papel_novo, ativo_novo, cargo_novo, int(usuario_id)),
+        )
+        conn.commit()
+        novo = conn.execute(
+            "SELECT * FROM usuarios WHERE id = ?", (int(usuario_id),)
+        ).fetchone()
+        return _como_dict(novo)
+
+
+def atualizar_cargo_alvo(
+    usuario_id: int,
+    cargo_alvo: str | None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Atualiza o cargo-alvo do próprio usuário (não requer master)."""
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM usuarios WHERE id = ? AND ativo = 1", (int(usuario_id),)
+        ).fetchone()
+        if not row:
+            raise ValueError("Usuário não encontrado.")
+        conn.execute(
+            "UPDATE usuarios SET cargo_alvo = ? WHERE id = ?",
+            (cargo_alvo, int(usuario_id)),
+        )
+        conn.commit()
+        novo = conn.execute(
+            "SELECT * FROM usuarios WHERE id = ?", (int(usuario_id),)
+        ).fetchone()
+        return _como_dict(novo)
+
+
+def redefinir_senha_admin(
+    usuario_id: int,
+    senha_nova: str,
+    *,
+    ator: dict[str, Any] | None = None,
+    db_path: Path | None = None,
+) -> None:
+    exigir_master(ator)
+    validar_senha(senha_nova)
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id FROM usuarios WHERE id = ?", (int(usuario_id),)
+        ).fetchone()
+        if not row:
+            raise ValueError("Usuário não encontrado.")
+        conn.execute(
+            "UPDATE usuarios SET senha_hash = ? WHERE id = ?",
+            (hash_senha(senha_nova), int(usuario_id)),
+        )
+        conn.commit()
+
+
+def desativar_usuario(
+    usuario_id: int,
+    *,
+    ator: dict[str, Any] | None = None,
+    db_path: Path | None = None,
+) -> None:
+    atualizar_usuario(usuario_id, ativo=False, ator=ator, db_path=db_path)
+
+
+def garantir_master(db_path: Path | None = None) -> dict[str, Any] | None:
+    """Cria o master a partir de MASTER_USER / MASTER_PASSWORD se ainda não existir.
+
+    Nunca sobrescreve a senha de um usuário já cadastrado; só garante papel=master.
+    """
+    login = (valor("MASTER_USER") or "").strip()
+    senha = valor("MASTER_PASSWORD") or ""
+    if not login or not senha:
+        return None
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM usuarios WHERE lower(usuario) = lower(?)",
+            (login,),
+        ).fetchone()
+        if row:
+            if _papel_de(row) != PAPEL_MASTER or int(row["ativo"] or 0) != 1:
+                conn.execute(
+                    "UPDATE usuarios SET papel = ?, ativo = 1 WHERE id = ?",
+                    (PAPEL_MASTER, int(row["id"])),
+                )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT * FROM usuarios WHERE id = ?", (int(row["id"]),)
+                ).fetchone()
+            return _como_dict(row)
+        agora = datetime.now(timezone.utc).isoformat()
+        nome = login if " " in login else f"Admin {login}"
+        # telefone sintético único para o master (não usado no login)
+        tel = f"0000000{int(datetime.now(timezone.utc).timestamp()) % 10000:04d}"
+        while conn.execute("SELECT 1 FROM usuarios WHERE telefone = ?", (tel,)).fetchone():
+            tel = f"0000000{secrets.randbelow(10000):04d}"
+        conn.execute(
+            """
+            INSERT INTO usuarios (
+                usuario, nome_completo, telefone, senha_hash, criado_em, ultimo_acesso,
+                papel, ativo
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+            """,
+            (login, nome, tel, hash_senha(senha), agora, agora, PAPEL_MASTER),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM usuarios WHERE lower(usuario) = lower(?)",
+            (login,),
+        ).fetchone()
+        return _como_dict(row) if row else None
 
 
 def garantir_usuarios_iniciais(db_path: Path | None = None) -> int:
@@ -386,15 +596,28 @@ def garantir_usuarios_iniciais(db_path: Path | None = None) -> int:
         agora = datetime.now(timezone.utc).isoformat()
         senha_hash = hash_senha(SENHA_PADRAO_DEMO)
         resposta_hash = hash_senha(normalizar_resposta(RESPOSTA_PADRAO_DEMO))
+        from modules.db import insert_ignore_sql
+
+        sql = insert_ignore_sql(
+            "usuarios",
+            "usuario, nome_completo, telefone, senha_hash, criado_em, "
+            "pergunta_seguranca, resposta_hash, papel",
+            "?, ?, ?, ?, ?, ?, ?, ?",
+            "usuario",
+        )
         conn.executemany(
-            """
-            INSERT OR IGNORE INTO usuarios
-                (usuario, nome_completo, telefone, senha_hash, criado_em,
-                 pergunta_seguranca, resposta_hash)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
+            sql,
             [
-                (u, n, t, senha_hash, agora, PERGUNTAS_SEGURANCA[0], resposta_hash)
+                (
+                    u,
+                    n,
+                    t,
+                    senha_hash,
+                    agora,
+                    PERGUNTAS_SEGURANCA[0],
+                    resposta_hash,
+                    PAPEL_ALUNO,
+                )
                 for u, n, t in USUARIOS_INICIAIS
             ],
         )

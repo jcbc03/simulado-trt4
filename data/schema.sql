@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS questoes (
     subtopico TEXT,
     dificuldade INTEGER DEFAULT 2 CHECK (dificuldade BETWEEN 1 AND 5),
     ano INTEGER,
-    banca TEXT DEFAULT 'FCC',
+    banca TEXT DEFAULT '',
     tempo_medio_esperado INTEGER DEFAULT 90,
     peso INTEGER DEFAULT 1 CHECK (peso IN (1, 2)),
     prova_ref TEXT,
@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS usuarios (
     ultimo_acesso TEXT,
     ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
     pergunta_seguranca TEXT,
-    resposta_hash TEXT
+    resposta_hash TEXT,
+    papel TEXT NOT NULL DEFAULT 'aluno' CHECK (papel IN ('master', 'aluno')),
+    cargo_alvo TEXT
 );
 
 CREATE TABLE IF NOT EXISTS historico (
