@@ -42,6 +42,7 @@ _TIMEOUT_SEG = 40
 _COOLDOWN_SEG = 25.0
 _falha_ate: dict[str, float] = {}
 _modelo_em_uso: str | None = None
+_ultimo_erro_ia: str | None = None
 
 
 class _ModelosIndisponiveis(Exception):
@@ -68,12 +69,14 @@ def status_ia() -> dict[str, Any]:
         em_uso = _modelo_em_uso
         modelo = em_uso or configurado
         disponivel = bool(habilitada and chave and sdk)
-        if disponivel and em_uso:
+        if disponivel and _ultimo_erro_ia:
+            mensagem = _ultimo_erro_ia if not em_uso else f"{_ultimo_erro_ia} · {em_uso}"
+        elif disponivel and em_uso:
             mensagem = f"IA Gemini ativa · {em_uso}"
         elif disponivel and remapeado:
             mensagem = f"IA Gemini ativa · {modelo} (modelo encerrado foi ignorado)"
         elif disponivel:
-            mensagem = f"IA Gemini ativa · {modelo}"
+            mensagem = f"IA pronta · {modelo}"
         elif not habilitada:
             mensagem = "IA desligada (IA_ENABLED=0) · modo local"
         elif not sdk:
@@ -208,16 +211,19 @@ def _gerar(
     except _ModelosIndisponiveis as exc:
         saida = _local(fallback)
         saida["erro"] = _erro_publico(exc.causa)
+        _lembrar_erro(saida["erro"])
         return saida
     except Exception as exc:
         _marcar_falha(chave_cache)
         saida = _local(fallback)
         saida["erro"] = _erro_publico(exc)
+        _lembrar_erro(saida["erro"])
         return saida
     texto = (texto or "").strip()
     if not texto:
         saida = _local(fallback)
-        saida["erro"] = "resposta vazia"
+        saida["erro"] = "A IA não respondeu agora. Tente de novo em alguns minutos."
+        _lembrar_erro(saida["erro"])
         return saida
     _lembrar_modelo(modelo_usado)
     _gravar_cache(_fingerprint(tipo, modelo_usado, payload), tipo, modelo_usado, texto)
@@ -252,8 +258,14 @@ def _modelo() -> tuple[str, bool]:
 
 
 def _lembrar_modelo(modelo: str) -> None:
-    global _modelo_em_uso
+    global _modelo_em_uso, _ultimo_erro_ia
     _modelo_em_uso = modelo
+    _ultimo_erro_ia = None
+
+
+def _lembrar_erro(mensagem: str) -> None:
+    global _ultimo_erro_ia
+    _ultimo_erro_ia = mensagem
 
 
 def _sequencia_modelos(preferido: str) -> list[str]:
@@ -367,11 +379,14 @@ def _marcar_falha(chave: str) -> None:
 
 
 def _erro_publico(exc: BaseException) -> str:
-    msg = str(exc).replace("\n", " ")
-    chave = _chave()
-    if chave and chave in msg:
-        msg = msg.replace(chave, "***")
-    return msg[:180]
+    texto = f"{getattr(exc, 'status', '')} {getattr(exc, 'code', '')} {exc}".lower()
+    if any(marca in texto for marca in ("503", "429", "unavailable", "resource_exhausted", "overloaded", "high demand")):
+        return "A IA está sobrecarregada agora, tente de novo em alguns minutos."
+    if any(marca in texto for marca in ("404", "not_found", "not found", "no longer available")):
+        return "Esse modelo de IA não está disponível agora. Tente de novo em alguns minutos."
+    if any(marca in texto for marca in ("timeout", "timed out", "deadline")):
+        return "A IA demorou demais para responder. Tente de novo em alguns minutos."
+    return "A IA não respondeu agora. Tente de novo em alguns minutos."
 
 
 def _fingerprint(tipo: str, modelo: str, payload: dict[str, Any]) -> str:
