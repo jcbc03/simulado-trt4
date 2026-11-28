@@ -486,15 +486,16 @@ def atualizar_cargo_alvo(
 ) -> dict[str, Any]:
     """Atualiza o cargo-alvo do próprio usuário (ou master atualiza qualquer um)."""
     with connect(db_path) as conn:
+        # Verifica permissão ANTES de buscar o usuário: só o próprio usuário ou master pode alterar
+        if ator is not None and not eh_master(ator):
+            if int(ator.get("id", 0)) != int(usuario_id):
+                raise PermissionError("Só pode alterar o próprio cargo-alvo.")
+
         row = conn.execute(
             "SELECT * FROM usuarios WHERE id = ? AND ativo = 1", (int(usuario_id),)
         ).fetchone()
         if not row:
             raise ValueError("Usuário não encontrado.")
-        # Verifica permissão: só o próprio usuário ou master pode alterar
-        if ator is not None and not eh_master(ator):
-            if int(ator.get("id", 0)) != int(usuario_id):
-                raise PermissionError("Só pode alterar o próprio cargo-alvo.")
         conn.execute(
             "UPDATE usuarios SET cargo_alvo = ? WHERE id = ?",
             (cargo_alvo, int(usuario_id)),
