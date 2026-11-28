@@ -117,7 +117,8 @@ def _tela_login() -> None:
 def _tela_recuperar() -> None:
     """Redefinição por pergunta de segurança (offline, sem envio de e-mail)."""
     st.caption(
-        "Informe sua conta e responda a pergunta de segurança para definir uma senha nova."
+        "A recuperação é só pela pergunta de segurança: este app não envia e-mail. "
+        "Se a conta não tiver pergunta cadastrada, não dá para redefinir a senha sozinho."
     )
 
     if st.button("⟵ Voltar para o login", type="tertiary"):
@@ -205,13 +206,17 @@ def _tela_cadastro() -> None:
         telefone = st.text_input(
             "Telefone (com DDD)", placeholder="(51) 99812-4477", autocomplete="tel"
         )
+        st.caption(f"A senha precisa ter pelo menos {auth.SENHA_MIN} caracteres.")
         senha = st.text_input(
             "Senha",
             type="password",
             autocomplete="new-password",
-            help=f"Mínimo de {auth.SENHA_MIN} caracteres.",
         )
         senha2 = st.text_input("Confirmar senha", type="password", autocomplete="new-password")
+        st.caption(
+            "A pergunta de segurança é a única forma de recuperar a senha, "
+            "porque o app não envia e-mail. Escolha uma resposta estável."
+        )
         pergunta = st.selectbox(
             "Pergunta de segurança",
             auth.PERGUNTAS_SEGURANCA,
@@ -268,7 +273,7 @@ def render_auth() -> None:
     st.markdown(
         """
         <div class="hero">
-          <span class="badge">TRT4 · Fundação Carlos Chagas</span>
+          <span class="badge">Simulador TRT4</span>
           <h1>Simulador de Provas TRT4</h1>
           <p>Entre para continuar seus simulados, ou crie sua conta em segundos.
           Seu histórico, tempo por questão e plano de estudo ficam salvos no seu perfil.</p>
@@ -277,12 +282,12 @@ def render_auth() -> None:
         unsafe_allow_html=True,
     )
 
-    _, centro, _ = st.columns([1, 1.1, 1], gap="large")
-    with centro:
-        with st.container(border=True, key="auth_card"):
-            aba_login, aba_cadastro = st.tabs(["Entrar", "Criar conta"])
-            with aba_login:
-                _tela_login()
-            with aba_cadastro:
-                _tela_cadastro()
-        _lista_demo()
+    st.markdown('<div class="auth-wrap">', unsafe_allow_html=True)
+    with st.container(border=True, key="auth_card"):
+        aba_login, aba_cadastro = st.tabs(["Entrar", "Criar conta"])
+        with aba_login:
+            _tela_login()
+        with aba_cadastro:
+            _tela_cadastro()
+    _lista_demo()
+    st.markdown("</div>", unsafe_allow_html=True)

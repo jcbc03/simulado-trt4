@@ -120,6 +120,7 @@ def criar_sessao(
     *,
     disciplina: str | None = None,
     ano: int | None = None,
+    quantidade: int | None = None,
     db_path=None,
     seed: int | None = None,
     usuario_id: int | None = None,
@@ -173,6 +174,13 @@ def criar_sessao(
             rows = _amostrar(conn, "1=1", (), 15)
         else:
             raise ValueError(f"modo desconhecido: {modo}")
+
+        rows = list(rows)
+        if quantidade is not None:
+            n = max(1, int(quantidade))
+            if len(rows) > n:
+                random.shuffle(rows)
+                rows = rows[:n]
 
     questoes = _rows_to_questoes(rows)
     return SessaoSimulado(

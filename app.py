@@ -21,7 +21,9 @@ from modules.analise import (
     resumo_geral,
     top_criticos,
 )
+from modules.apresentacao import banca_visivel, fmt_pct, n_em_branco, preparar_tabela
 from modules.auth import garantir_usuarios_iniciais
+from modules.config import valor
 from modules.db import DB_PATH, connect, count_questoes, init_db
 from modules.historico import format_tempo, importar_upload, limpar_historico
 from modules.importar_questoes import importar_padrao
@@ -53,7 +55,7 @@ st.set_page_config(
     page_title="Simulador TRT4",
     page_icon="⚖️",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
 W = "stretch"
@@ -301,29 +303,40 @@ with st.sidebar:
         help="Tema claro (papel) ou escuro (tinta profunda).",
     )
     st.session_state["tema"] = tema
-    pagina = st.radio(
-        "Navegação",
-        [
-            "Dashboard",
-            "Simulado",
-            "Análise",
-            "Plano de estudo",
-            "Banco de questões",
-            "Meu perfil",
-        ],
-    )
+    paginas = [
+        "Dashboard",
+        "Simulado",
+        "Análise",
+        "Plano de estudo",
+        "Banco de questões",
+        "Meu perfil",
+    ]
+    pagina_url = st.query_params.get("pagina", "Dashboard")
+    if isinstance(pagina_url, list):
+        pagina_url = pagina_url[0] if pagina_url else "Dashboard"
+    if pagina_url not in paginas:
+        pagina_url = "Dashboard"
+    if st.session_state.get("_pagina_url") != pagina_url:
+        st.session_state["nav"] = pagina_url
+        st.session_state["_pagina_url"] = pagina_url
+    pagina = st.radio("Navegação", paginas, key="nav")
+    if pagina != st.query_params.get("pagina"):
+        st.query_params["pagina"] = pagina
+        st.session_state["_pagina_url"] = pagina
     st.divider()
     render_status_ia()
     st.metric("Questões no banco", count_questoes())
-    st.caption(str(DB_PATH))
-    if st.button("Reimportar banco padrão"):
+    admin = valor("ADMIN_USUARIO").casefold() == str(usuario.get("usuario") or "").casefold() and bool(valor("ADMIN_USUARIO"))
+    if admin and st.button("Reimportar banco padrão"):
         n = importar_padrao(regenerar_json=True)
         st.success(f"Importadas {n} questões")
         st.rerun()
-    if st.button("Limpar meu histórico"):
-        n = limpar_historico(usuario_id=usuario_id)
-        st.warning(f"Histórico limpo ({n} registros)")
-        st.rerun()
+    if st.checkbox("Quero limpar meu histórico", key="confirmar_limpar"):
+        if st.button("Limpar meu histórico"):
+            n = limpar_historico(usuario_id=usuario_id)
+            st.session_state["confirmar_limpar"] = False
+            st.warning(f"Histórico limpo ({n} registros)")
+            st.rerun()
 
 apply_theme(tema)
 template = st.session_state.get("plotly_template", "plotly_white")
@@ -347,26 +360,36 @@ st.markdown(
 
 hist = carregar_historico(usuario_id=usuario_id)
 resumo = resumo_geral(hist)
+andamento = st.session_state.get("sessao")
+if pagina != "Simulado" and andamento is not None and not andamento.finalizada:
+    st.warning("Você saiu no meio de um simulado. Ele continua salvo nesta sessão.")
+    if st.button("Retomar simulado"):
+        st.session_state["nav"] = "Simulado"
+        st.session_state["_pagina_url"] = "Simulado"
+        st.query_params["pagina"] = "Simulado"
+        st.rerun()
 
 if pagina == "Dashboard":
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Respostas", resumo["respostas"])
-    c2.metric("% acerto", f"{resumo['pct_acerto']}%")
-    c3.metric("Tempo médio", f"{resumo['tempo_medio']} s")
+    c2.metric("% de acerto", fmt_pct(resumo["pct_acerto"]))
+    c3.metric("Tempo médio", format_tempo(resumo["tempo_medio"]))
     c4.metric("Sessões", resumo["sessoes"])
 
     left, right = st.columns(2)
     with left:
         st.plotly_chart(fig_radar_disciplinas(hist, template, tc), width=W, key="dash_radar")
+        st.caption("O radar mostra o percentual de acerto. Disciplina sem tentativa fica sem área pintada.")
     with right:
         st.plotly_chart(fig_tempo_vs_acerto(hist, template, tc), width=W, key="dash_scatter")
+        st.caption("Cada ponto é um tópico. À direita, mais tempo; abaixo, menos acerto.")
 
     st.subheader("Top 10 tópicos críticos")
     crit = top_criticos(hist, 10)
     if crit.empty:
         st.info("Faça um simulado para gerar o mapa de pontos fortes e fracos.")
     else:
-        st.dataframe(crit, width=W, hide_index=True)
+        st.dataframe(preparar_tabela(crit), width=W, hide_index=True)
 
 elif pagina == "Simulado":
     with st.expander(
@@ -391,10 +414,21 @@ elif pagina == "Simulado":
         if modo == "prova_antiga":
             anos = listar_anos()
             ano = st.selectbox("Ano de referência", anos) if anos else None
+        quantidade = st.number_input(
+            "Quantidade de questões",
+            min_value=1,
+            max_value=60,
+            value=15 if modo == "revisao" else 60 if modo == "completo" else 20,
+            step=1,
+        )
         if st.button("Iniciar", type="primary"):
             try:
                 st.session_state["sessao"] = criar_sessao(
-                    modo, disciplina=disc, ano=ano, usuario_id=usuario_id
+                    modo,
+                    disciplina=disc,
+                    ano=ano,
+                    quantidade=int(quantidade),
+                    usuario_id=usuario_id,
                 )
                 limpar_estado_ia()
                 st.session_state["resultado"] = None
@@ -423,7 +457,7 @@ elif pagina == "Simulado":
         cols[0].write(f"**Disciplina:** {q.disciplina}")
         cols[1].write(f"**Tópico:** {q.topico}")
         cols[2].write(f"**Peso:** {q.peso}")
-        cols[3].write(f"**Ano/banca:** {q.ano or '—'} / {q.banca}")
+        cols[3].write(f"**Ano:** {q.ano or '—'} · {banca_visivel(q.banca)}")
 
         st.markdown(f'<div class="questao-box">{q.enunciado}</div>', unsafe_allow_html=True)
         labels = list(q.alternativas.keys())
@@ -481,22 +515,35 @@ elif pagina == "Simulado":
         if b5.button("Finalizar e ver gabarito", type="primary"):
             flush_tempo()
             persistir_estado(sess, escolha, marcar)
+            brancos = sum(1 for qq in sess.questoes if not qq.resposta)
+            if brancos and not st.session_state.get("confirmar_fim"):
+                st.session_state["confirmar_fim"] = True
+                st.rerun()
+            st.session_state["confirmar_fim"] = False
             st.session_state["resultado"] = finalizar(sess)
             st.session_state["prova_t0"] = None
             st.rerun()
+        if st.session_state.get("confirmar_fim"):
+            brancos = sum(1 for qq in sess.questoes if not qq.resposta)
+            st.warning(f"{n_em_branco(brancos)}. Elas contam como erro se você finalizar agora.")
+            if st.button("Finalizar mesmo assim", type="primary"):
+                flush_tempo()
+                persistir_estado(sess, escolha, marcar)
+                st.session_state["confirmar_fim"] = False
+                st.session_state["resultado"] = finalizar(sess)
+                st.session_state["prova_t0"] = None
+                st.rerun()
 
     resultado = st.session_state.get("resultado")
     if resultado:
         st.success(
             f"Acertos: {resultado['acertos']}/{resultado['total']} "
-            f"({resultado['pct_acerto']}%) · Pontos: {resultado['pontos']}/{resultado['pontos_max']} "
-            f"({resultado['pct_pontos']}%) · Tempo: {format_tempo(resultado['tempo_total'])}"
+            f"({fmt_pct(resultado['pct_acerto'])}) · Pontos: {resultado['pontos']}/{resultado['pontos_max']} "
+            f"({fmt_pct(resultado['pct_pontos'])}) · Tempo: {format_tempo(resultado['tempo_total'])}"
         )
         if resultado.get("respondidas", 0) < resultado["total"]:
-            st.warning(
-                f"{resultado['total'] - resultado['respondidas']} questão(ões) em branco — "
-                "contam como erro no resultado."
-            )
+            faltam = resultado["total"] - resultado["respondidas"]
+            st.warning(f"{n_em_branco(faltam)} — contam como erro no resultado.")
         det = _tabela_resultado(resultado["detalhe"])
         st.dataframe(det, width=W, hide_index=True)
         render_feedback_resultado(resultado.get("detalhe") or [])
@@ -520,12 +567,13 @@ elif pagina == "Análise":
     else:
         render_insights(resumo, por_disciplina(hist), top_criticos(hist, 10))
         st.plotly_chart(fig_heatmap_topicos(hist, template, tc), width=W, key="analise_heat")
+        st.caption("Verde é mais acerto. Célula vazia significa que o tópico não foi tentado nessa disciplina.")
         st.plotly_chart(fig_radar_disciplinas(hist, template, tc), width=W, key="analise_radar")
         st.plotly_chart(fig_tempo_vs_acerto(hist, template, tc), width=W, key="analise_scatter")
         st.subheader("Desempenho por disciplina")
-        st.dataframe(por_disciplina(hist), width=W, hide_index=True)
+        st.dataframe(preparar_tabela(por_disciplina(hist)), width=W, hide_index=True)
         st.subheader("Tópicos mais críticos")
-        st.dataframe(top_criticos(hist, 10), width=W, hide_index=True)
+        st.dataframe(preparar_tabela(top_criticos(hist, 10)), width=W, hide_index=True)
 
 elif pagina == "Plano de estudo":
     plano = gerar_plano(hist, dias=14, questoes_por_dia=20)
@@ -534,9 +582,9 @@ elif pagina == "Plano de estudo":
     render_enriquecer_plano(plano)
     pri, cal = plano_para_dataframe(plano)
     st.subheader("Prioridades")
-    st.dataframe(pri, width=W, hide_index=True)
+    st.dataframe(preparar_tabela(pri), width=W, hide_index=True)
     st.subheader("Calendário (14 dias) + revisão espaçada")
-    st.dataframe(cal, width=W, hide_index=True)
+    st.dataframe(preparar_tabela(cal), width=W, hide_index=True)
     if not pri.empty and "disciplina" in pri.columns:
         foco = pri.iloc[0]
         st.subheader("Sugestão de questões para hoje")
@@ -545,18 +593,23 @@ elif pagina == "Plano de estudo":
             foco.get("topico"),
             n=int(plano.get("questoes_por_dia") or 20),
         )
-        st.dataframe(sug, width=W, hide_index=True)
+        st.dataframe(preparar_tabela(pd.DataFrame(sug)), width=W, hide_index=True)
 
 elif pagina == "Banco de questões":
-    st.subheader("Importar questões (JSON ou Excel)")
-    up = st.file_uploader("Arquivo legal próprio", type=["json", "xlsx"])
-    if up and st.button("Importar arquivo"):
-        try:
-            n = importar_upload(up)
-            st.success(f"Banco agora com {n} questões")
-            st.rerun()
-        except Exception as e:
-            st.error(str(e))
+    if admin:
+        st.subheader("Importar questões (JSON ou Excel)")
+        up = st.file_uploader(
+            "Envie um arquivo JSON ou Excel com questões obtidas legalmente",
+            type=["json", "xlsx"],
+            help="Arquivo próprio, até 200 MB.",
+        )
+        if up and st.button("Importar arquivo"):
+            try:
+                n = importar_upload(up)
+                st.success(f"Banco agora com {n} questões")
+                st.rerun()
+            except Exception as e:
+                st.error(str(e))
 
     with connect() as conn:
         df = pd.read_sql_query(
@@ -583,7 +636,27 @@ elif pagina == "Banco de questões":
     if peso_f != "Todos":
         view = view[view["peso"] == peso_f]
     st.caption(
-        "Questões didáticas originais no estilo FCC/TRT4. "
-        "Enunciados oficiais da banca são protegidos por direitos autorais."
+        "Questões didáticas originais no estilo da banca. "
+        "Enunciados oficiais são protegidos por direitos autorais."
     )
-    st.dataframe(view, width=W, hide_index=True)
+    st.dataframe(preparar_tabela(view), width=W, hide_index=True, height=320)
+    if not view.empty:
+        rotulos = {
+            int(row.id): f"{int(row.id)} · {row.disciplina} · {row.topico}"
+            for row in view.itertuples(index=False)
+        }
+        escolhida = st.selectbox("Ver questão", list(rotulos), format_func=lambda i: rotulos[i])
+        with connect() as conn:
+            questao = conn.execute(
+                """
+                SELECT enunciado, alt_a, alt_b, alt_c, alt_d, alt_e, gabarito
+                FROM questoes WHERE id = ?
+                """,
+                (int(escolhida),),
+            ).fetchone()
+        if questao:
+            st.markdown(f'<div class="questao-box">{questao["enunciado"]}</div>', unsafe_allow_html=True)
+            for letra, campo in (("A", "alt_a"), ("B", "alt_b"), ("C", "alt_c"), ("D", "alt_d"), ("E", "alt_e")):
+                st.write(f"**{letra})** {questao[campo]}")
+            if st.toggle("Mostrar gabarito", value=False):
+                st.success(f"Gabarito: {questao['gabarito']}")

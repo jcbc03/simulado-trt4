@@ -165,6 +165,7 @@ def fig_radar_disciplinas(df: pd.DataFrame, template: str = "plotly_white", colo
             ),
         ),
         title="Mapa de desempenho por disciplina",
+        margin=dict(l=70, r=70, t=70, b=40),
     )
     return _style_fig(fig, template, colors)
 
@@ -180,9 +181,11 @@ def fig_heatmap_topicos(df: pd.DataFrame, template: str = "plotly_white", colors
         pivot,
         color_continuous_scale="RdYlGn",
         aspect="auto",
-        labels=dict(color="% acerto"),
-        title="Heatmap de acerto por disciplina × tópico",
+        labels=dict(x="Tópico", y="Disciplina", color="% de acerto"),
+        title="Mapa de acerto por disciplina e tópico",
     )
+    fig.update_xaxes(tickangle=35)
+    fig.update_layout(height=max(360, 42 * len(pivot.index) + 160))
     return _style_fig(fig, template, colors)
 
 
@@ -198,9 +201,17 @@ def fig_tempo_vs_acerto(df: pd.DataFrame, template: str = "plotly_white", colors
         y="pct_acerto",
         size="total",
         color="score_critico",
-        hover_data=["disciplina", "topico"],
+        hover_name="topico",
+        hover_data={"disciplina": True, "topico": False, "tempo_medio": ":.0f", "pct_acerto": ":.0f"},
+        text="topico",
         color_continuous_scale="YlOrRd",
-        title="Gargalos: tempo médio × % acerto",
-        labels={"tempo_medio": "Tempo médio (s)", "pct_acerto": "% acerto"},
+        title="Onde o tempo alto coincide com pouco acerto",
+        labels={
+            "tempo_medio": "Tempo médio (segundos)",
+            "pct_acerto": "% de acerto",
+            "score_critico": "Pontuação crítica",
+            "disciplina": "Disciplina",
+            "topico": "Tópico",
+        },
     )
     return _style_fig(fig, template, colors)

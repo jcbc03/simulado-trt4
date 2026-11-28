@@ -52,6 +52,28 @@ header[data-testid="stHeader"] {
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
 }
+#MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"],
+[data-testid="stStatusWidget"], .stAppDeployButton { display: none !important; }
+
+.st-key-auth_card, [class*="st-key-auth_card"] {
+  max-width: 32rem;
+  margin: 0.4rem auto 0;
+}
+
+.questao-box { font-size: 1.12rem; line-height: 1.55; }
+div[data-testid="stRadio"] label p, div[data-testid="stRadio"] label span {
+  font-size: 1.05rem !important;
+  line-height: 1.45 !important;
+}
+
+[data-testid="stTabs"] [data-baseweb="tab"] {
+  white-space: normal !important;
+  height: auto !important;
+  color: var(--text) !important;
+}
+[data-testid="stTabs"] [aria-selected="false"] { color: var(--text-muted) !important; opacity: 1 !important; }
+
+[data-testid="stDataFrame"] { max-height: 22rem; }
 
 section[data-testid="stSidebar"] {
   background: var(--sidebar-bg) !important;
@@ -206,6 +228,15 @@ hr { border-color: var(--border) !important; }
 [data-testid="stFileUploader"] {
   background: var(--surface) !important;
   border-radius: var(--radius) !important;
+}
+[data-testid="stFileUploader"] small,
+[data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] span {
+  font-size: 0 !important;
+}
+[data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"]::after {
+  content: "Arraste o arquivo ou clique para escolher. JSON ou Excel, até 200 MB.";
+  font-size: 0.9rem;
+  color: var(--text-muted);
 }
 
 /* ——— Autenticação ——— */
