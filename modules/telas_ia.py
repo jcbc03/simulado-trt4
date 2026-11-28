@@ -11,6 +11,7 @@ from modules.ia_gemini import (
     enriquecer_plano,
     feedback_questao,
     insights_desempenho,
+    limpar_pausas_ia,
     status_ia,
 )
 
@@ -56,7 +57,7 @@ def render_feedback_resultado(detalhe: list[dict[str, Any]] | None) -> None:
                 previa = feedback_questao(item, usar_api=True)
                 st.session_state["ia_fb"] = {"token": token, "out": previa}
             _sincronizar_sidebar(info, previa)
-    _mostrar(previa)
+    _mostrar(previa, chave_sessao="ia_fb")
 
 
 def render_insights(resumo: dict[str, Any], por_disciplina, criticos) -> None:
@@ -75,7 +76,7 @@ def render_insights(resumo: dict[str, Any], por_disciplina, criticos) -> None:
                 previa = insights_desempenho(resumo, disc, crit, usar_api=True)
                 st.session_state["ia_insights"] = {"token": token, "out": previa}
             _sincronizar_sidebar(info, previa)
-    _mostrar(previa)
+    _mostrar(previa, chave_sessao="ia_insights")
 
 
 def render_enriquecer_plano(plano: dict[str, Any]) -> None:
@@ -104,7 +105,7 @@ def render_enriquecer_plano(plano: dict[str, Any]) -> None:
                 previa = enriquecer_plano(plano, usar_api=True)
                 st.session_state["ia_plano"] = {"token": token, "out": previa}
             _sincronizar_sidebar(info, previa)
-    _mostrar(previa)
+    _mostrar(previa, chave_sessao="ia_plano")
 
 
 def _token_payload(payload: Any) -> str:
@@ -241,7 +242,7 @@ def _sincronizar_sidebar(info: dict[str, Any], previa: dict[str, Any]) -> None:
         st.rerun()
 
 
-def _mostrar(out: dict[str, Any] | None) -> None:
+def _mostrar(out: dict[str, Any] | None, *, chave_sessao: str | None = None) -> None:
     dados = out or {}
     st.markdown(dados.get("texto") or "Sem comentário disponível.")
     if dados.get("fonte") == "gemini":
@@ -252,4 +253,12 @@ def _mostrar(out: dict[str, Any] | None) -> None:
         else:
             st.caption(f"Gerado pelo Gemini.{extra}")
     elif dados.get("erro"):
-        st.warning(dados["erro"])
+        st.info(dados["erro"])
+        if dados.get("pode_tentar") and st.button(
+            "Tentar de novo",
+            key=f"ia_retry_{chave_sessao or 'geral'}",
+        ):
+            limpar_pausas_ia()
+            if chave_sessao:
+                st.session_state.pop(chave_sessao, None)
+            st.rerun()
