@@ -49,6 +49,7 @@ html, body, [class*="css"], .stApp, .stMarkdown, .stText {
 
 header[data-testid="stHeader"] {
   background: var(--header-bg) !important;
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
 }
 
@@ -206,6 +207,89 @@ hr { border-color: var(--border) !important; }
   background: var(--surface) !important;
   border-radius: var(--radius) !important;
 }
+
+/* ——— Autenticação ——— */
+.user-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  margin: 0.35rem 0 0.15rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.user-avatar {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, var(--accent-strong), var(--accent));
+  color: var(--accent-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* vence o !important de [data-testid="stSidebar"] span */
+[data-testid="stSidebar"] .user-avatar {
+  color: var(--accent-ink) !important;
+}
+
+/* Versão grande usada no topo da página Meu perfil */
+.user-chip-lg {
+  padding: 0.9rem 1rem;
+  margin-bottom: 1rem;
+  border-radius: var(--radius);
+}
+
+.user-chip-lg .user-avatar {
+  width: 46px;
+  height: 46px;
+  font-size: 0.95rem;
+}
+
+.user-chip-lg .user-info strong { font-size: 1rem; }
+.user-chip-lg .user-info small { font-size: 0.78rem; }
+
+.user-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.user-info strong {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-info small {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* Card de login/cadastro */
+[data-testid="stTabs"] [data-baseweb="tab-list"] {
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-testid="stTabs"] [data-baseweb="tab"] {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+[data-testid="stTabs"] [aria-selected="true"] { color: var(--text) !important; }
+
+.stApp [data-testid="stForm"] { border: none !important; padding: 0.35rem 0 0; }
 
 /* ——— Gráficos ——— */
 [data-testid="stPlotlyChart"] {

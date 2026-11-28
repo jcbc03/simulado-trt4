@@ -1,6 +1,6 @@
 ﻿# Simulador TRT4 — Fundação Carlos Chagas (FCC)
 
-App desktop/local **100% offline** para treino no formato das provas do TRT da 4ª Região (FCC): cronômetro por questão, mapa de desempenho e plano de nivelamento.
+App desktop/local, **offline-first**, para treino no formato das provas do TRT da 4ª Região (FCC): cronômetro por questão, mapa de desempenho e plano de nivelamento. A consulta ao Gemini é opcional; sem chave o app segue inteiro no modo local.
 
 ## Instalação completa (Windows)
 
@@ -38,15 +38,83 @@ Ou duplo clique em `run.bat`. Abre em http://localhost:8600
 - 30 Conhecimentos Específicos (peso 2)
 - Tempo por questão + histórico em SQLite
 
+## Login e cadastro
+
+O app abre em uma tela de login. Cada pessoa tem seu próprio histórico, análise e plano de estudo.
+
+- **Entrar** aceita usuário (`ana.souza`), telefone (`(51) 99812-4477`) ou nome completo.
+- **Criar conta** pede nome completo, telefone (DDD + número) e senha (mínimo 6 caracteres).
+- Senhas são gravadas com **PBKDF2-HMAC-SHA256** (260 mil iterações + salt por usuário) — nunca em texto puro.
+- Após 5 tentativas erradas o login fica bloqueado por 30 segundos.
+
+### Recuperar senha
+
+**Esqueci minha senha** (na tela de login) pede a conta e mostra a pergunta de segurança cadastrada.
+Acertando a resposta, a pessoa define uma nova senha e já entra.
+
+- A resposta é comparada sem diferenciar maiúsculas, acentos ou espaços extras.
+- Também bloqueia 30 segundos após 5 respostas erradas.
+- Contas sem pergunta de segurança não podem ser recuperadas sozinhas — é preciso cadastrar uma em **Meu perfil**.
+
+### Meu perfil
+
+Página na barra lateral com três abas:
+
+- **Dados da conta** — nome, usuário, telefone, data de criação e último acesso.
+- **Trocar senha** — exige a senha atual, confirma a nova e não aceita repetir a senha atual.
+- **Pergunta de segurança** — cadastra ou substitui a pergunta usada na recuperação (exige a senha atual).
+
+### Usuários de demonstração
+
+Criados automaticamente na primeira execução (senha de todos: `simulado123`,
+resposta de segurança: `rex`). Troque ou remova antes de expor o app fora da sua
+máquina.
+
+| Usuário | Nome completo | Telefone |
+| --- | --- | --- |
+| `ana.souza` | Ana Beatriz Souza | (51) 99812-4477 |
+| `bruno.lima` | Bruno Carvalho Lima | (51) 99745-2210 |
+| `carla.mendes` | Carla Regina Mendes | (51) 99633-8801 |
+| `diego.rocha` | Diego Fontana Rocha | (54) 99510-3344 |
+| `elisa.prado` | Elisa Martins Prado | (51) 99422-7766 |
+| `fabio.nunes` | Fábio Nunes Teixeira | (53) 99388-1199 |
+| `gabriela.dias` | Gabriela Dias Moreira | (51) 99277-6622 |
+| `heitor.vasques` | Heitor Vasques Almeida | (55) 99155-4040 |
+| `isabel.freitas` | Isabel Freitas Cardoso | (51) 99044-9876 |
+| `joao.pereira` | João Pedro Pereira | (51) 98933-5511 |
+
 ## Conteúdo das questões
 
 O banco inclui **questões didáticas originais** no estilo de cobrança FCC/TRT4, classificadas por ano-referência (2022, 2015, 2011, 2006, 2009) e disciplina. Enunciados oficiais da FCC são protegidos por direitos autorais — use o importador para acrescentar um JSON próprio obtido legalmente.
 
+## Inteligência artificial (opcional)
+
+O simulado, a análise e o plano funcionam sem internet. Com uma chave gratuita do [Google AI Studio](https://aistudio.google.com/apikey), o modelo `gemini-2.5-flash` passa a:
+
+- explicar o gabarito na tela de resultado do simulado
+- comentar acerto e tempo na página Análise
+- enriquecer o plano de 14 dias, sem mudar as prioridades já calculadas
+
+Sem chave, sem o pacote `google-genai`, ou com `IA_ENABLED=0`, esses blocos mostram um texto local. A barra lateral indica qual dos dois modos está ativo.
+
+1. Copie `.env.example` para `.env` na raiz do projeto (o `.env` não entra no Git).
+2. Preencha `GOOGLE_API_KEY`. `GEMINI_API_KEY` também vale, se a primeira estiver vazia.
+3. Deixe `GEMINI_MODEL=gemini-2.5-flash`. O `gemini-2.0-flash` foi encerrado em junho de 2026 e o app não o usa como padrão.
+4. Reinicie o Streamlit (`streamlit run app.py` ou `run.bat`).
+
+Respostas iguais ficam em `ia_cache` no SQLite, para não repetir a mesma consulta.
+
 ## Estrutura
 
 - `app.py` — interface Streamlit
+- `modules/auth.py` — hash de senha, login, cadastro, recuperação e usuários iniciais
+- `modules/telas_auth.py` — telas de login, cadastro e recuperação de senha
+- `modules/telas_perfil.py` — página Meu perfil (dados, senha e pergunta de segurança)
+- `modules/ia_gemini.py` — Gemini opcional, cache e fallback local
+- `modules/telas_ia.py` — status, correção, insights e plano na interface
 - `modules/` — simulador, análise, plano, importação
 - `data/schema.sql` — schema SQLite
+- `.env.example` — modelo de chave da IA
 - `docs/` — Passo 0 (skills/provas) e orientação dos subagentes
 
 ## Temas

@@ -1,0 +1,428 @@
+"""Autenticação local em SQLite: cadastro, login e usuários iniciais.
+
+Senhas nunca são gravadas em texto puro: usamos PBKDF2-HMAC-SHA256 com salt
+aleatório por usuário. O login aceita usuário, telefone ou nome completo.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from modules.db import connect
+
+ITERACOES = 260_000
+SENHA_MIN = 6
+NOME_MIN = 5
+
+# Perguntas de segurança para recuperação de senha offline.
+PERGUNTAS_SEGURANCA: list[str] = [
+    "Qual foi o nome do seu primeiro animal de estimação?",
+    "Qual é o nome da sua mãe?",
+    "Em que cidade você nasceu?",
+    "Qual foi o nome da sua primeira escola?",
+    "Qual é o seu time do coração?",
+]
+
+# Login de demonstração — troque as senhas na primeira oportunidade.
+SENHA_PADRAO_DEMO = "simulado123"
+RESPOSTA_PADRAO_DEMO = "rex"
+USUARIOS_INICIAIS: list[tuple[str, str, str]] = [
+    ("ana.souza", "Ana Beatriz Souza", "51998124477"),
+    ("bruno.lima", "Bruno Carvalho Lima", "51997452210"),
+    ("carla.mendes", "Carla Regina Mendes", "51996338801"),
+    ("diego.rocha", "Diego Fontana Rocha", "54995103344"),
+    ("elisa.prado", "Elisa Martins Prado", "51994227766"),
+    ("fabio.nunes", "Fábio Nunes Teixeira", "53993881199"),
+    ("gabriela.dias", "Gabriela Dias Moreira", "51992776622"),
+    ("heitor.vasques", "Heitor Vasques Almeida", "55991554040"),
+    ("isabel.freitas", "Isabel Freitas Cardoso", "51990449876"),
+    ("joao.pereira", "João Pedro Pereira", "51989335511"),
+]
+
+
+# ——— Senha ———
+
+def hash_senha(senha: str, *, iteracoes: int = ITERACOES) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", senha.encode("utf-8"), salt, iteracoes)
+    return f"pbkdf2_sha256${iteracoes}${salt.hex()}${dk.hex()}"
+
+
+def verificar_senha(senha: str, armazenado: str) -> bool:
+    try:
+        algoritmo, iteracoes, salt_hex, hash_hex = armazenado.split("$")
+        if algoritmo != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac(
+            "sha256", senha.encode("utf-8"), bytes.fromhex(salt_hex), int(iteracoes)
+        )
+    except (ValueError, AttributeError):
+        return False
+    return hmac.compare_digest(dk.hex(), hash_hex)
+
+
+# ——— Normalização / validação ———
+
+def _sem_acento(texto: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", texto)
+    return "".join(c for c in nfkd if not unicodedata.combining(c))
+
+
+def normalizar_telefone(telefone: str) -> str:
+    """Devolve só os dígitos, sem o DDI 55. Ex.: '(51) 99812-4477' -> '51998124477'."""
+    digitos = re.sub(r"\D", "", telefone or "")
+    if len(digitos) in (12, 13) and digitos.startswith("55"):
+        digitos = digitos[2:]
+    if len(digitos) not in (10, 11):
+        raise ValueError("Telefone inválido: informe DDD + número (10 ou 11 dígitos).")
+    if len(set(digitos)) == 1:
+        raise ValueError("Telefone inválido.")
+    return digitos
+
+
+def formatar_telefone(telefone: str) -> str:
+    d = re.sub(r"\D", "", telefone or "")
+    if len(d) == 11:
+        return f"({d[:2]}) {d[2:7]}-{d[7:]}"
+    if len(d) == 10:
+        return f"({d[:2]}) {d[2:6]}-{d[6:]}"
+    return telefone or ""
+
+
+def validar_nome(nome: str) -> str:
+    limpo = " ".join((nome or "").split())
+    if len(limpo) < NOME_MIN:
+        raise ValueError("Informe o nome completo.")
+    if len(limpo.split()) < 2:
+        raise ValueError("Informe nome e sobrenome.")
+    if not re.search(r"[A-Za-zÀ-ÿ]", limpo):
+        raise ValueError("Nome inválido.")
+    return limpo
+
+
+def validar_senha(senha: str) -> str:
+    if len(senha or "") < SENHA_MIN:
+        raise ValueError(f"A senha precisa ter pelo menos {SENHA_MIN} caracteres.")
+    return senha
+
+
+def normalizar_resposta(texto: str) -> str:
+    """Compara respostas sem caixa, acento ou espaço sobrando."""
+    limpo = " ".join((texto or "").split()).casefold()
+    return _sem_acento(limpo)
+
+
+def validar_resposta(resposta: str) -> str:
+    if len(normalizar_resposta(resposta)) < 2:
+        raise ValueError("Informe uma resposta com pelo menos 2 caracteres.")
+    return resposta
+
+
+def _slug_usuario(nome: str) -> str:
+    base = _sem_acento(nome).lower()
+    base = re.sub(r"[^a-z0-9]+", ".", base).strip(".")
+    return base or "aluno"
+
+
+def _usuario_livre(conn, base: str) -> str:
+    candidato, n = base, 1
+    while conn.execute("SELECT 1 FROM usuarios WHERE usuario = ?", (candidato,)).fetchone():
+        n += 1
+        candidato = f"{base}{n}"
+    return candidato
+
+
+# ——— Consultas ———
+
+def _como_dict(row) -> dict[str, Any]:
+    return {
+        "id": int(row["id"]),
+        "usuario": row["usuario"],
+        "nome_completo": row["nome_completo"],
+        "telefone": row["telefone"],
+    }
+
+
+def perfil_completo(usuario_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+    """Dados de perfil, incluindo se já existe pergunta de segurança."""
+    with connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, usuario, nome_completo, telefone, criado_em, ultimo_acesso,
+                   pergunta_seguranca
+            FROM usuarios WHERE id = ? AND ativo = 1
+            """,
+            (int(usuario_id),),
+        ).fetchone()
+    if not row:
+        return None
+    dados = dict(row)
+    dados["tem_pergunta"] = bool(dados.pop("pergunta_seguranca", None))
+    return dados
+
+
+def alterar_senha(
+    usuario_id: int,
+    senha_atual: str,
+    senha_nova: str,
+    db_path: Path | None = None,
+) -> None:
+    """Troca a senha exigindo a senha atual. Levanta ValueError em caso de erro."""
+    validar_senha(senha_nova)
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT senha_hash FROM usuarios WHERE id = ? AND ativo = 1", (int(usuario_id),)
+        ).fetchone()
+        if not row:
+            raise ValueError("Usuário não encontrado.")
+        if not verificar_senha(senha_atual or "", row["senha_hash"]):
+            raise ValueError("Senha atual incorreta.")
+        if verificar_senha(senha_nova, row["senha_hash"]):
+            raise ValueError("A nova senha precisa ser diferente da atual.")
+        conn.execute(
+            "UPDATE usuarios SET senha_hash = ? WHERE id = ?",
+            (hash_senha(senha_nova), int(usuario_id)),
+        )
+        conn.commit()
+
+
+def definir_pergunta_seguranca(
+    usuario_id: int,
+    senha_atual: str,
+    pergunta: str,
+    resposta: str,
+    db_path: Path | None = None,
+) -> None:
+    """Cadastra/atualiza a pergunta de segurança (exige a senha atual)."""
+    if pergunta not in PERGUNTAS_SEGURANCA:
+        raise ValueError("Escolha uma pergunta da lista.")
+    validar_resposta(resposta)
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT senha_hash FROM usuarios WHERE id = ? AND ativo = 1", (int(usuario_id),)
+        ).fetchone()
+        if not row:
+            raise ValueError("Usuário não encontrado.")
+        if not verificar_senha(senha_atual or "", row["senha_hash"]):
+            raise ValueError("Senha atual incorreta.")
+        conn.execute(
+            "UPDATE usuarios SET pergunta_seguranca = ?, resposta_hash = ? WHERE id = ?",
+            (pergunta, hash_senha(normalizar_resposta(resposta)), int(usuario_id)),
+        )
+        conn.commit()
+
+
+def pergunta_do_login(login: str, db_path: Path | None = None) -> str | None:
+    """Pergunta de segurança do usuário, ou None se não houver login/pergunta."""
+    with connect(db_path) as conn:
+        row = _buscar_por_login(conn, login)
+    if not row:
+        return None
+    return row["pergunta_seguranca"] if "pergunta_seguranca" in row.keys() else None
+
+
+def redefinir_com_resposta(
+    login: str,
+    resposta: str,
+    senha_nova: str,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Redefine a senha usando a resposta de segurança. Levanta ValueError."""
+    validar_senha(senha_nova)
+    with connect(db_path) as conn:
+        row = _buscar_por_login(conn, login)
+        if not row:
+            raise ValueError("Usuário não encontrado.")
+        chave = set(row.keys())
+        if "resposta_hash" not in chave or not row["resposta_hash"]:
+            raise ValueError(
+                "Esta conta ainda não tem pergunta de segurança. "
+                "Entre e cadastre uma em Meu perfil."
+            )
+        if not verificar_senha(normalizar_resposta(resposta), row["resposta_hash"]):
+            raise ValueError("Resposta de segurança incorreta.")
+        if verificar_senha(senha_nova, row["senha_hash"]):
+            raise ValueError("A nova senha precisa ser diferente da atual.")
+        conn.execute(
+            "UPDATE usuarios SET senha_hash = ? WHERE id = ?",
+            (hash_senha(senha_nova), row["id"]),
+        )
+        conn.commit()
+        return _como_dict(row)
+
+
+def _digitos_login(login: str) -> str | None:
+    """Dígitos nacionais para busca. Não levanta erro: telefone inválido não casa."""
+    digitos = re.sub(r"\D", "", login or "")
+    if len(digitos) in (12, 13) and digitos.startswith("55"):
+        digitos = digitos[2:]
+    if len(digitos) in (10, 11):
+        return digitos
+    return None
+
+
+def _buscar_por_login(conn, login: str):
+    ident = (login or "").strip()
+    if not ident:
+        return None
+    row = conn.execute(
+        "SELECT * FROM usuarios WHERE usuario = ? AND ativo = 1",
+        (ident,),
+    ).fetchone()
+    if row:
+        return row
+    digitos = _digitos_login(ident)
+    if digitos:
+        row = conn.execute(
+            "SELECT * FROM usuarios WHERE telefone = ? AND ativo = 1",
+            (digitos,),
+        ).fetchone()
+        if row:
+            return row
+    return conn.execute(
+        "SELECT * FROM usuarios WHERE lower(nome_completo) = lower(?) AND ativo = 1",
+        (ident,),
+    ).fetchone()
+
+
+def autenticar(login: str, senha: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    """Retorna o usuário autenticado ou None."""
+    with connect(db_path) as conn:
+        row = _buscar_por_login(conn, login)
+        if not row or not verificar_senha(senha or "", row["senha_hash"]):
+            return None
+        agora = datetime.now(timezone.utc).isoformat()
+        conn.execute("UPDATE usuarios SET ultimo_acesso = ? WHERE id = ?", (agora, row["id"]))
+        conn.commit()
+        return _como_dict(row)
+
+
+def criar_usuario(
+    nome_completo: str,
+    telefone: str,
+    senha: str,
+    db_path: Path | None = None,
+    *,
+    pergunta: str | None = None,
+    resposta: str | None = None,
+) -> dict[str, Any]:
+    """Cadastra um usuário novo. Levanta ValueError com mensagem amigável.
+
+    pergunta e resposta são opcionais. Se omitidos, a pergunta fica vazia.
+    Se um dos dois vier, os dois são validados e gravados.
+    """
+    nome = validar_nome(nome_completo)
+    tel = normalizar_telefone(telefone)
+    validar_senha(senha)
+    pergunta_valor = None
+    resposta_hash = None
+    if pergunta is not None or resposta is not None:
+        if pergunta not in PERGUNTAS_SEGURANCA:
+            raise ValueError("Escolha uma pergunta da lista.")
+        validar_resposta(resposta or "")
+        pergunta_valor = pergunta
+        resposta_hash = hash_senha(normalizar_resposta(resposta or ""))
+
+    with connect(db_path) as conn:
+        if conn.execute("SELECT 1 FROM usuarios WHERE telefone = ?", (tel,)).fetchone():
+            raise ValueError("Este telefone já está cadastrado.")
+        usuario = _usuario_livre(conn, _slug_usuario(nome))
+        agora = datetime.now(timezone.utc).isoformat()
+        cur = conn.execute(
+            """
+            INSERT INTO usuarios (
+                usuario, nome_completo, telefone, senha_hash, criado_em, ultimo_acesso,
+                pergunta_seguranca, resposta_hash
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (usuario, nome, tel, hash_senha(senha), agora, agora, pergunta_valor, resposta_hash),
+        )
+        conn.commit()
+        return {
+            "id": int(cur.lastrowid),
+            "usuario": usuario,
+            "nome_completo": nome,
+            "telefone": tel,
+        }
+
+
+def contar_usuarios(db_path: Path | None = None) -> int:
+    with connect(db_path) as conn:
+        return int(conn.execute("SELECT COUNT(*) AS c FROM usuarios").fetchone()["c"])
+
+
+def listar_usuarios(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, usuario, nome_completo, telefone, criado_em, ultimo_acesso
+            FROM usuarios ORDER BY nome_completo
+            """
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def garantir_usuarios_iniciais(db_path: Path | None = None) -> int:
+    """Cria os 10 usuários de demonstração se a tabela estiver vazia."""
+    with connect(db_path) as conn:
+        existentes = int(conn.execute("SELECT COUNT(*) AS c FROM usuarios").fetchone()["c"])
+        if existentes:
+            _backfill_pergunta_demo(conn)
+            return 0
+        agora = datetime.now(timezone.utc).isoformat()
+        senha_hash = hash_senha(SENHA_PADRAO_DEMO)
+        resposta_hash = hash_senha(normalizar_resposta(RESPOSTA_PADRAO_DEMO))
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO usuarios
+                (usuario, nome_completo, telefone, senha_hash, criado_em,
+                 pergunta_seguranca, resposta_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (u, n, t, senha_hash, agora, PERGUNTAS_SEGURANCA[0], resposta_hash)
+                for u, n, t in USUARIOS_INICIAIS
+            ],
+        )
+        conn.commit()
+        return len(USUARIOS_INICIAIS)
+
+
+def _backfill_pergunta_demo(conn) -> int:
+    """Dá pergunta de segurança às contas demo que ainda usam a senha padrão.
+
+    Contas demo já personalizadas (senha trocada) ficam intocadas de propósito:
+    sobrescrever a recuperação de uma conta em uso seria pior que não ter.
+    """
+    nomes = {u for u, _, _ in USUARIOS_INICIAIS}
+    linhas = conn.execute(
+        """
+        SELECT id, senha_hash FROM usuarios
+        WHERE usuario IN ({}) AND (resposta_hash IS NULL OR resposta_hash = '')
+        """.format(",".join("?" * len(nomes))),
+        tuple(nomes),
+    ).fetchall()
+    if not linhas:
+        return 0
+    resposta_hash = hash_senha(normalizar_resposta(RESPOSTA_PADRAO_DEMO))
+    alterados = 0
+    for row in linhas:
+        if not verificar_senha(SENHA_PADRAO_DEMO, row["senha_hash"]):
+            continue
+        conn.execute(
+            """
+            UPDATE usuarios SET pergunta_seguranca = ?, resposta_hash = ? WHERE id = ?
+            """,
+            (PERGUNTAS_SEGURANCA[0], resposta_hash, row["id"]),
+        )
+        alterados += 1
+    if alterados:
+        conn.commit()
+    return alterados

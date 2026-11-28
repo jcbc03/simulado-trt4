@@ -8,7 +8,7 @@ Write-Host "[1/6] Preparando pasta em $InstallDir"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 $copyItems = @(
-    "app.py", "launcher.py", "requirements.txt", "README.md", "run.bat",
+    "app.py", "launcher.py", "requirements.txt", "README.md", "run.bat", ".env.example",
     "modules", "data", "assets", "scripts", ".streamlit"
 )
 foreach ($item in $copyItems) {

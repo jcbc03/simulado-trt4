@@ -9,19 +9,26 @@ import plotly.graph_objects as go
 from modules.db import connect
 
 
-def carregar_historico(db_path=None) -> pd.DataFrame:
+def carregar_historico(db_path=None, usuario_id: int | None = None) -> pd.DataFrame:
+    filtro = ""
+    params: tuple = ()
+    if usuario_id is not None:
+        filtro = "WHERE h.usuario_id = ?"
+        params = (int(usuario_id),)
     with connect(db_path) as conn:
         df = pd.read_sql_query(
-            """
+            f"""
             SELECT h.id, h.id_questao, h.resposta_usuario, h.correta, h.tempo_segundos,
-                   h.data_hora, h.sessao_id, h.modo,
+                   h.data_hora, h.sessao_id, h.modo, h.usuario_id,
                    q.disciplina, q.topico, q.subtopico, q.peso, q.ano, q.dificuldade,
                    q.tempo_medio_esperado
             FROM historico h
             JOIN questoes q ON q.id = h.id_questao
+            {filtro}
             ORDER BY h.data_hora DESC
             """,
             conn,
+            params=params,
         )
     return df
 
