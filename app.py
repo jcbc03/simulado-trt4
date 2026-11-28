@@ -50,7 +50,7 @@ from modules.telas_ia import (
 from modules.telas_perfil import render_perfil
 
 st.set_page_config(
-    page_title="Simulador TRT4 FCC",
+    page_title="Simulador TRT4",
     page_icon="⚖️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -229,7 +229,7 @@ usuario_id = int(usuario["id"])
 
 with st.sidebar:
     st.markdown("### Simulador TRT4")
-    st.caption("FCC · offline · análise por tempo")
+    st.caption("offline · análise por tempo")
     st.markdown(
         f"""
         <div class="user-chip">
@@ -291,7 +291,7 @@ st.markdown(
     <div class="hero">
       <span class="badge">TRT4 · Fundação Carlos Chagas</span>
       <h1>Simulador de Provas TRT4</h1>
-      <p>Treino offline no formato FCC: 30 gerais (peso 1) + 30 específicas (peso 2),
+      <p>Treino offline no estilo da banca: 30 gerais (peso 1) + 30 específicas (peso 2),
       cronômetro por questão, mapa de gargalos e plano de nivelamento personalizado.</p>
     </div>
     """,
