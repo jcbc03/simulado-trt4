@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any
 
 import streamlit as st
@@ -43,7 +44,7 @@ def render_feedback_resultado(detalhe: list[dict[str, Any]] | None) -> None:
         key="ia_fb_indice",
     )
     item = itens[int(indice)]
-    token = f"{item.get('id')}:{item.get('resposta')}:{item.get('gabarito')}"
+    token = _token_feedback(item)
     info = status_ia()
     previa = feedback_questao(item, usar_api=False)
     guardado = st.session_state.get("ia_fb")
@@ -63,7 +64,7 @@ def render_insights(resumo: dict[str, Any], por_disciplina, criticos) -> None:
     disc = _registros(por_disciplina, 12)
     crit = _registros(criticos, 8)
     info = status_ia()
-    token = _token_payload({"resumo": resumo, "disc": disc[:5], "crit": crit[:5]})
+    token = _token_insights(resumo, disc, crit)
     previa = insights_desempenho(resumo, disc, crit, usar_api=False)
     guardado = st.session_state.get("ia_insights")
     if guardado and guardado.get("token") == token:
@@ -107,8 +108,100 @@ def render_enriquecer_plano(plano: dict[str, Any]) -> None:
 
 
 def _token_payload(payload: Any) -> str:
-    bruto = repr(payload)
+    bruto = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(bruto.encode("utf-8")).hexdigest()[:24]
+
+
+def _nativo(valor: Any) -> Any:
+    if hasattr(valor, "item"):
+        try:
+            return valor.item()
+        except Exception:
+            return str(valor)
+    return valor
+
+
+def _texto(valor: Any) -> str:
+    valor = _nativo(valor)
+    if valor is None:
+        return ""
+    return str(valor).strip()
+
+
+def _inteiro(valor: Any) -> int:
+    valor = _nativo(valor)
+    try:
+        if valor is None or valor == "":
+            return 0
+        return int(valor)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _decimal(valor: Any) -> float:
+    valor = _nativo(valor)
+    try:
+        if valor is None or valor == "":
+            return 0.0
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return 0.0
+    if numero != numero:
+        return 0.0
+    return round(numero, 1)
+
+
+def _token_insights(
+    resumo: dict[str, Any] | None,
+    disc: list[dict[str, Any]],
+    crit: list[dict[str, Any]],
+) -> str:
+    """Identidade estável da análise. Ignora colunas cruas que mudam entre reruns."""
+    base = resumo or {}
+    return _token_payload(
+        {
+            "resumo": {
+                "respostas": _inteiro(base.get("respostas")),
+                "sessoes": _inteiro(base.get("sessoes")),
+                "pct_acerto": _decimal(base.get("pct_acerto")),
+                "tempo_medio": _decimal(base.get("tempo_medio")),
+            },
+            "disc": [
+                {
+                    "disciplina": _texto(linha.get("disciplina")),
+                    "acertos": _inteiro(linha.get("acertos")),
+                    "total": _inteiro(linha.get("total")),
+                    "pct_acerto": _decimal(linha.get("pct_acerto")),
+                    "tempo_medio": _decimal(linha.get("tempo_medio")),
+                }
+                for linha in disc[:5]
+                if isinstance(linha, dict)
+            ],
+            "crit": [
+                {
+                    "disciplina": _texto(linha.get("disciplina")),
+                    "topico": _texto(linha.get("topico")),
+                    "pct_acerto": _decimal(linha.get("pct_acerto")),
+                    "tempo_medio": _decimal(linha.get("tempo_medio")),
+                    "score_critico": _decimal(linha.get("score_critico")),
+                }
+                for linha in crit[:5]
+                if isinstance(linha, dict)
+            ],
+        }
+    )
+
+
+def _token_feedback(item: dict[str, Any]) -> str:
+    qid = item.get("id")
+    if qid is None:
+        qid = item.get("id_questao")
+    qid = _nativo(qid)
+    try:
+        qid_txt = str(int(qid)) if qid is not None and qid != "" else ""
+    except (TypeError, ValueError):
+        qid_txt = _texto(qid)
+    return f"{qid_txt}:{_texto(item.get('resposta')).upper()[:1]}:{_texto(item.get('gabarito')).upper()[:1]}"
 
 
 def _rotulo_questao(indice: int, item: dict[str, Any]) -> str:
