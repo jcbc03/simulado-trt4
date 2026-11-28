@@ -312,6 +312,7 @@ def _schema_sqlite(conn: Any) -> None:
 
 
 def _schema_postgres(conn: Any) -> None:
+    """Fase 1: CREATE TABLE IF NOT EXISTS de todas as tabelas (sem índices)."""
     stmts = [
         """
         CREATE TABLE IF NOT EXISTS topicos (
@@ -395,6 +396,14 @@ def _schema_postgres(conn: Any) -> None:
             criado_em TEXT NOT NULL
         )
         """,
+    ]
+    for stmt in stmts:
+        conn.execute(stmt)
+
+
+def _criar_indices_postgres(conn: Any) -> None:
+    """Fase 3: Cria índices DEPOIS que todas as colunas existirem."""
+    indices = [
         "CREATE INDEX IF NOT EXISTS idx_questoes_disciplina ON questoes(disciplina)",
         "CREATE INDEX IF NOT EXISTS idx_questoes_ano ON questoes(ano)",
         "CREATE INDEX IF NOT EXISTS idx_questoes_cargo ON questoes(cargo, ativo)",
@@ -405,12 +414,12 @@ def _schema_postgres(conn: Any) -> None:
         "CREATE INDEX IF NOT EXISTS idx_ia_cache_tipo ON ia_cache(tipo)",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_telefone ON usuarios(telefone)",
     ]
-    for stmt in stmts:
+    for stmt in indices:
         conn.execute(stmt)
 
 
 def _migrar_colunas_postgres(conn: Any) -> None:
-    """Colunas faltantes em tabelas já existentes (schema antigo do Postgres).
+    """Fase 2: Colunas faltantes em tabelas já existentes (schema antigo do Postgres).
 
     DEVE rodar ANTES de qualquer CREATE INDEX que referencie essas colunas.
     Usa ALTER TABLE ... ADD COLUMN IF NOT EXISTS para ser idempotente.
@@ -437,7 +446,7 @@ def _migrar_colunas_postgres(conn: Any) -> None:
         }
         for nome, tipo in colunas_questoes.items():
             if nome not in cols:
-                conn.execute(f"ALTER TABLE questoes ADD COLUMN {nome} {tipo}")
+                conn.execute(f"ALTER TABLE questoes ADD COLUMN IF NOT EXISTS {nome} {tipo}")
 
     # Colunas faltantes em usuarios
     if "usuarios" in tabelas:
@@ -451,7 +460,7 @@ def _migrar_colunas_postgres(conn: Any) -> None:
         }
         for nome, tipo in colunas_usuarios.items():
             if nome not in cols:
-                conn.execute(f"ALTER TABLE usuarios ADD COLUMN {nome} {tipo}")
+                conn.execute(f"ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS {nome} {tipo}")
 
     # Colunas faltantes em historico
     if "historico" in tabelas:
@@ -461,7 +470,7 @@ def _migrar_colunas_postgres(conn: Any) -> None:
         }
         for nome, tipo in colunas_historico.items():
             if nome not in cols:
-                conn.execute(f"ALTER TABLE historico ADD COLUMN {nome} {tipo}")
+                conn.execute(f"ALTER TABLE historico ADD COLUMN IF NOT EXISTS {nome} {tipo}")
 
 
 QUESTOES_COLS_NOVAS = {
@@ -481,57 +490,57 @@ QUESTOES_COLS_NOVAS = {
 
 
 def _migrar_banco_real(conn: Any) -> None:
-    """Colunas do banco real TRT4, ativo (arquivamento) e cargo_alvo do usuario."""
+    """Colunas do banco real TRT4, ativo (arquivamento) e cargo_alvo do usuario.
+
+    Índices agora são criados em _criar_indices_postgres (Fase 3).
+    """
     tabelas = _tabelas(conn)
     if "questoes" in tabelas:
         cols = _colunas_safe(conn, "questoes")
         for nome, tipo in QUESTOES_COLS_NOVAS.items():
             if nome not in cols:
-                conn.execute(f"ALTER TABLE questoes ADD COLUMN {nome} {tipo}")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_questoes_cargo ON questoes(cargo, ativo)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_questoes_grupo ON questoes(grupo_id)")
+                conn.execute(f"ALTER TABLE questoes ADD COLUMN IF NOT EXISTS {nome} {tipo}")
     if "usuarios" in tabelas and "cargo_alvo" not in _colunas_safe(conn, "usuarios"):
         conn.execute(
-            "ALTER TABLE usuarios ADD COLUMN cargo_alvo TEXT "
+            "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS cargo_alvo TEXT "
             "DEFAULT 'Técnico Judiciário - Área Administrativa'"
         )
 
 
 def _migrar(conn: Any) -> None:
-    """Migrações idempotentes — nunca apaga usuários nem histórico."""
+    """Migrações idempotentes — nunca apaga usuários nem histórico.
+
+    Índices são criados em _criar_indices_postgres (Fase 3).
+    """
     tabelas = _tabelas(conn)
     if "historico" in tabelas:
         cols = _colunas_safe(conn, "historico")
         if "usuario_id" not in cols:
-            conn.execute("ALTER TABLE historico ADD COLUMN usuario_id INTEGER")
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico(usuario_id)"
-        )
+            conn.execute("ALTER TABLE historico ADD COLUMN IF NOT EXISTS usuario_id INTEGER")
+        # idx_historico_usuario criado em _criar_indices_postgres
 
     if "questoes" in tabelas:
         cols = _colunas_safe(conn, "questoes")
         if "cargo" not in cols:
-            conn.execute("ALTER TABLE questoes ADD COLUMN cargo TEXT DEFAULT ''")
+            conn.execute("ALTER TABLE questoes ADD COLUMN IF NOT EXISTS cargo TEXT DEFAULT ''")
 
     if "usuarios" in tabelas:
         cols = _colunas_safe(conn, "usuarios")
         if "pergunta_seguranca" not in cols:
-            conn.execute("ALTER TABLE usuarios ADD COLUMN pergunta_seguranca TEXT")
+            conn.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS pergunta_seguranca TEXT")
         if "resposta_hash" not in cols:
-            conn.execute("ALTER TABLE usuarios ADD COLUMN resposta_hash TEXT")
+            conn.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS resposta_hash TEXT")
         if "papel" not in cols:
             conn.execute(
-                "ALTER TABLE usuarios ADD COLUMN papel TEXT NOT NULL DEFAULT 'aluno'"
+                "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS papel TEXT NOT NULL DEFAULT 'aluno'"
             )
             # Usuários já existentes (ex.: Janaína) viram aluno e mantêm senha/histórico.
             conn.execute(
                 "UPDATE usuarios SET papel = 'aluno' WHERE papel IS NULL OR papel = ''"
             )
         if "cargo_alvo" not in cols:
-            conn.execute("ALTER TABLE usuarios ADD COLUMN cargo_alvo TEXT")
-        conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_telefone ON usuarios(telefone)"
-        )
+            conn.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS cargo_alvo TEXT")
+        # idx_usuarios_telefone criado em _criar_indices_postgres
 
     _migrar_banco_real(conn)
 
@@ -548,7 +557,13 @@ def init_db(db_path: Path | None = None) -> Path | str:
         return path
 
     with connect() as conn:
+        # Fase 1: CREATE TABLE IF NOT EXISTS
         _schema_postgres(conn)
+        # Fase 2: ADD COLUMN IF NOT EXISTS para colunas faltantes
+        _migrar_colunas_postgres(conn)
+        # Fase 3: CREATE INDEX IF NOT EXISTS (depois que todas as colunas existirem)
+        _criar_indices_postgres(conn)
+        # Fase 4: Outras migrações (dados, constraints, etc.)
         _migrar(conn)
         conn.commit()
     return database_url()
