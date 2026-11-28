@@ -90,7 +90,7 @@ O banco inclui **questões didáticas originais** no estilo de cobrança FCC/TRT
 
 ## Inteligência artificial (opcional)
 
-O simulado, a análise e o plano funcionam sem internet. Com uma chave gratuita do [Google AI Studio](https://aistudio.google.com/apikey), o modelo `gemini-2.5-flash` passa a:
+O simulado, a análise e o plano funcionam sem internet. Com uma chave gratuita do [Google AI Studio](https://aistudio.google.com/apikey), o modelo `gemini-3.5-flash` passa a:
 
 - explicar o gabarito na tela de resultado do simulado
 - comentar acerto e tempo na página Análise
@@ -100,7 +100,7 @@ Sem chave, sem o pacote `google-genai`, ou com `IA_ENABLED=0`, esses blocos most
 
 1. Copie `.env.example` para `.env` na raiz do projeto (o `.env` não entra no Git).
 2. Preencha `GOOGLE_API_KEY`. `GEMINI_API_KEY` também vale, se a primeira estiver vazia.
-3. Deixe `GEMINI_MODEL=gemini-2.5-flash`. O `gemini-2.0-flash` foi encerrado em junho de 2026 e o app não o usa como padrão.
+3. Deixe `GEMINI_MODEL=gemini-3.5-flash`. O `gemini-2.0-flash` foi encerrado em junho de 2026 e o app não o usa como padrão. Se o secret ainda for `gemini-2.5-flash` (404 para contas novas), a chamada tenta `gemini-3.5-flash`, `gemini-flash-latest` e `gemini-3.5-flash-lite`, e a barra lateral passa a mostrar o modelo que respondeu.
 4. Reinicie o Streamlit (`streamlit run app.py` ou `run.bat`).
 
 No Streamlit Community Cloud, coloque as mesmas chaves em **Advanced settings → Secrets** (nível raiz). O app lê `os.environ` e, se faltar, `st.secrets`.
@@ -117,7 +117,7 @@ O app precisa de Python, Streamlit e SQLite — não roda no GitHub Pages. No [C
 
 ```toml
 GOOGLE_API_KEY = "sua-chave"
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.5-flash"
 ```
 
 Não defina `SEED_DEMO_USERS` (ou use `0`). Sem a chave da IA, o app cai no modo local. Cada pessoa cria a própria conta na aba **Criar conta**. O banco SQLite no Community Cloud é efêmero: histórico e contas podem sumir se o app for reiniciado ou redeployado.

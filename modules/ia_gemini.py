@@ -8,6 +8,7 @@ from __future__ import annotations
 import concurrent.futures
 import hashlib
 import json
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,10 +32,24 @@ try:
 except Exception:
     genai_types = None
 
-_MODELO_PADRAO = "gemini-2.5-flash"
+_MODELO_PADRAO = "gemini-3.5-flash"
+_MODELOS_RESERVA = (
+    "gemini-3.5-flash",
+    "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
+)
 _TIMEOUT_SEG = 40
 _COOLDOWN_SEG = 25.0
 _falha_ate: dict[str, float] = {}
+_modelo_em_uso: str | None = None
+
+
+class _ModelosIndisponiveis(Exception):
+    """Todos os modelos tentados responderam 404 ou não existem mais."""
+
+    def __init__(self, causa: BaseException) -> None:
+        self.causa = causa
+        super().__init__(str(causa))
 
 if load_dotenv is not None:
     try:
@@ -49,9 +64,13 @@ def status_ia() -> dict[str, Any]:
         habilitada = _habilitada()
         chave = _chave()
         sdk = genai is not None
-        modelo, remapeado = _modelo()
+        configurado, remapeado = _modelo()
+        em_uso = _modelo_em_uso
+        modelo = em_uso or configurado
         disponivel = bool(habilitada and chave and sdk)
-        if disponivel and remapeado:
+        if disponivel and em_uso:
+            mensagem = f"IA Gemini ativa · {em_uso}"
+        elif disponivel and remapeado:
             mensagem = f"IA Gemini ativa · {modelo} (modelo encerrado foi ignorado)"
         elif disponivel:
             mensagem = f"IA Gemini ativa · {modelo}"
@@ -67,6 +86,7 @@ def status_ia() -> dict[str, Any]:
             "tem_chave": bool(chave),
             "sdk": sdk,
             "modelo": modelo,
+            "modelo_configurado": configurado,
             "mensagem": mensagem,
         }
     except Exception:
@@ -163,25 +183,32 @@ def _gerar(
     usar_api: bool,
 ) -> dict[str, Any]:
     info = status_ia()
-    modelo = info.get("modelo") or _MODELO_PADRAO
-    chave_cache = _fingerprint(tipo, modelo, payload)
-    if info.get("disponivel"):
-        em_cache = _ler_cache(chave_cache)
-        if em_cache:
-            return {
-                "fonte": "gemini",
-                "texto": em_cache,
-                "erro": None,
-                "cache": True,
-            }
     if not usar_api or not info.get("disponivel"):
         return _local(fallback)
+    # O cache segue o modelo em uso. A tentativa ainda inclui o secret configurado,
+    # para o caso de GEMINI_MODEL continuar apontando para um modelo encerrado.
+    modelo_configurado = str(info.get("modelo_configurado") or _MODELO_PADRAO)
+    modelo_cache = str(info.get("modelo") or modelo_configurado)
+    chave_cache = _fingerprint(tipo, modelo_cache, payload)
+    em_cache = _ler_cache(chave_cache)
+    if em_cache:
+        return {
+            "fonte": "gemini",
+            "texto": em_cache,
+            "erro": None,
+            "cache": True,
+            "modelo": modelo_cache,
+        }
     if _em_cooldown(chave_cache):
         saida = _local(fallback)
         saida["erro"] = "Gemini em pausa breve após falha recente; usando texto local."
         return saida
     try:
-        texto = _chamar_modelo(prompt, modelo)
+        texto, modelo_usado = _texto_com_reserva(prompt, modelo_configurado)
+    except _ModelosIndisponiveis as exc:
+        saida = _local(fallback)
+        saida["erro"] = _erro_publico(exc.causa)
+        return saida
     except Exception as exc:
         _marcar_falha(chave_cache)
         saida = _local(fallback)
@@ -192,8 +219,15 @@ def _gerar(
         saida = _local(fallback)
         saida["erro"] = "resposta vazia"
         return saida
-    _gravar_cache(chave_cache, tipo, modelo, texto)
-    return {"fonte": "gemini", "texto": texto, "erro": None, "cache": False}
+    _lembrar_modelo(modelo_usado)
+    _gravar_cache(_fingerprint(tipo, modelo_usado, payload), tipo, modelo_usado, texto)
+    return {
+        "fonte": "gemini",
+        "texto": texto,
+        "erro": None,
+        "cache": False,
+        "modelo": modelo_usado,
+    }
 
 
 def _local(texto: str) -> dict[str, Any]:
@@ -215,6 +249,71 @@ def _modelo() -> tuple[str, bool]:
     if bruto.lower().startswith("gemini-2.0-flash"):
         return _MODELO_PADRAO, True
     return bruto, False
+
+
+def _lembrar_modelo(modelo: str) -> None:
+    global _modelo_em_uso
+    _modelo_em_uso = modelo
+
+
+def _sequencia_modelos(preferido: str) -> list[str]:
+    nomes: list[str] = []
+    if _modelo_em_uso:
+        nomes.append(_modelo_em_uso)
+    nomes.append(preferido)
+    nomes.extend(_MODELOS_RESERVA)
+    vistos: set[str] = set()
+    ordem: list[str] = []
+    for nome in nomes:
+        limpo = (nome or "").strip()
+        if not limpo or limpo in vistos:
+            continue
+        vistos.add(limpo)
+        ordem.append(limpo)
+    return ordem
+
+
+def _modelo_indisponivel(exc: BaseException) -> bool:
+    """404, NOT_FOUND ou modelo encerrado para contas novas. Não é pausa de rede."""
+    codigo = getattr(exc, "code", None)
+    if codigo is None:
+        codigo = getattr(exc, "status_code", None)
+    if codigo is None:
+        resposta = getattr(exc, "response", None)
+        codigo = getattr(resposta, "status_code", None)
+    if codigo == 404 or codigo == "404":
+        return True
+    status = str(getattr(exc, "status", "") or "").upper()
+    if status == "NOT_FOUND":
+        return True
+    partes = [str(exc)]
+    mensagem = getattr(exc, "message", None)
+    if mensagem:
+        partes.append(str(mensagem))
+    texto = " ".join(partes).lower()
+    if "no longer available" in texto:
+        return True
+    if "not_found" in texto or "not found" in texto:
+        return True
+    if re.search(r"(^|[^0-9])404([^0-9]|$)", texto):
+        return True
+    return False
+
+
+def _texto_com_reserva(prompt: str, preferido: str) -> tuple[str, str]:
+    ultimo: BaseException | None = None
+    for modelo in _sequencia_modelos(preferido):
+        try:
+            texto = _chamar_modelo(prompt, modelo)
+        except Exception as exc:
+            if _modelo_indisponivel(exc):
+                ultimo = exc
+                continue
+            raise
+        return texto or "", modelo
+    if ultimo is None:
+        ultimo = RuntimeError("modelo indisponível")
+    raise _ModelosIndisponiveis(ultimo)
 
 
 def _chamar_modelo(prompt: str, modelo: str) -> str:

@@ -54,6 +54,7 @@ def render_feedback_resultado(detalhe: list[dict[str, Any]] | None) -> None:
             with st.spinner("Preparando a correção..."):
                 previa = feedback_questao(item, usar_api=True)
                 st.session_state["ia_fb"] = {"token": token, "out": previa}
+            _sincronizar_sidebar(info, previa)
     _mostrar(previa)
 
 
@@ -72,6 +73,7 @@ def render_insights(resumo: dict[str, Any], por_disciplina, criticos) -> None:
             with st.spinner("Lendo seu desempenho..."):
                 previa = insights_desempenho(resumo, disc, crit, usar_api=True)
                 st.session_state["ia_insights"] = {"token": token, "out": previa}
+            _sincronizar_sidebar(info, previa)
     _mostrar(previa)
 
 
@@ -100,6 +102,7 @@ def render_enriquecer_plano(plano: dict[str, Any]) -> None:
             with st.spinner("Ajustando o plano..."):
                 previa = enriquecer_plano(plano, usar_api=True)
                 st.session_state["ia_plano"] = {"token": token, "out": previa}
+            _sincronizar_sidebar(info, previa)
     _mostrar(previa)
 
 
@@ -138,12 +141,23 @@ def _registros(tabela, limite: int) -> list[dict[str, Any]]:
     return list(linhas)[:limite]
 
 
+def _sincronizar_sidebar(info: dict[str, Any], previa: dict[str, Any]) -> None:
+    """Atualiza a barra lateral quando o modelo que respondeu não é o configurado."""
+    modelo = previa.get("modelo")
+    if modelo and modelo != info.get("modelo"):
+        st.rerun()
+
+
 def _mostrar(out: dict[str, Any] | None) -> None:
     dados = out or {}
     st.markdown(dados.get("texto") or "Sem comentário disponível.")
     if dados.get("fonte") == "gemini":
         extra = " Resposta reaproveitada do cache." if dados.get("cache") else ""
-        st.caption(f"Gerado pelo Gemini.{extra}")
+        modelo = dados.get("modelo")
+        if modelo:
+            st.caption(f"Gerado pelo Gemini · {modelo}.{extra}")
+        else:
+            st.caption(f"Gerado pelo Gemini.{extra}")
     elif dados.get("erro"):
         st.warning(
             "O Gemini não respondeu agora; mostrei o texto local. "
