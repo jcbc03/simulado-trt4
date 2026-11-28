@@ -21,6 +21,7 @@ from modules.analise import (
     resumo_geral,
     top_criticos,
 )
+from modules.auth import garantir_usuarios_iniciais
 from modules.db import DB_PATH, connect, count_questoes, init_db
 from modules.historico import format_tempo, importar_upload, limpar_historico
 from modules.importar_questoes import importar_padrao
@@ -38,6 +39,14 @@ from modules.simulador import (
     registrar_tempo,
     responder,
 )
+from modules.telas_auth import encerrar_sessao, iniciais, render_auth
+from modules.telas_ia import (
+    render_enriquecer_plano,
+    render_feedback_resultado,
+    render_insights,
+    render_status_ia,
+)
+from modules.telas_perfil import render_perfil
 
 st.set_page_config(
     page_title="Simulador TRT4 FCC",
@@ -51,6 +60,7 @@ W = "stretch"
 
 def bootstrap() -> None:
     init_db()
+    garantir_usuarios_iniciais()
     if count_questoes() == 0:
         json_path = ROOT / "data" / "questoes_iniciais.json"
         if not json_path.exists():
@@ -88,6 +98,8 @@ THEMES = {
         "hero_border": "rgba(18, 37, 58, 0.35)",
         "hero_shadow": "0 22px 48px rgba(18, 37, 58, 0.18)",
         "input_bg": "#fffcf7",
+        "secondary_btn_bg": "#fffcf7",
+        "surface_2": "#f3efe7",
         "chart_surface": "#fffcf7",
         "progress_track": "#e6dfd2",
         "plotly": "plotly_white",
@@ -122,6 +134,8 @@ THEMES = {
         "hero_border": "rgba(232, 227, 217, 0.08)",
         "hero_shadow": "0 24px 56px rgba(0, 0, 0, 0.45)",
         "input_bg": "#161c26",
+        "secondary_btn_bg": "#161c26",
+        "surface_2": "#181f29",
         "chart_surface": "#12171f",
         "progress_track": "#1a222e",
         "plotly": "plotly_dark",
@@ -197,10 +211,40 @@ if "sessao" not in st.session_state:
     st.session_state["sessao"] = None
 if "resultado" not in st.session_state:
     st.session_state["resultado"] = None
+if "usuario" not in st.session_state:
+    st.session_state["usuario"] = None
+
+# Tela de login sempre no tema claro: o Streamlit renderiza os widgets com o
+# tema do config.toml (claro), então um :root escuro criaria contraste quebrado.
+if st.session_state["usuario"] is None:
+    apply_theme("Claro")
+    render_auth()
+    st.stop()
+
+apply_theme(st.session_state["tema"])
+
+usuario = st.session_state["usuario"]
+usuario_id = int(usuario["id"])
 
 with st.sidebar:
     st.markdown("### Simulador TRT4")
     st.caption("FCC · offline · análise por tempo")
+    st.markdown(
+        f"""
+        <div class="user-chip">
+          <span class="user-avatar">{iniciais(usuario["nome_completo"])}</span>
+          <span class="user-info">
+            <strong>{usuario["nome_completo"]}</strong>
+            <small>@{usuario["usuario"]}</small>
+          </span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if st.button("Sair da conta", width="stretch"):
+        encerrar_sessao()
+        st.rerun()
+    st.divider()
     tema = st.radio(
         "Aparência",
         ["Claro", "Escuro"],
@@ -211,23 +255,35 @@ with st.sidebar:
     st.session_state["tema"] = tema
     pagina = st.radio(
         "Navegação",
-        ["Dashboard", "Simulado", "Análise", "Plano de estudo", "Banco de questões"],
+        [
+            "Dashboard",
+            "Simulado",
+            "Análise",
+            "Plano de estudo",
+            "Banco de questões",
+            "Meu perfil",
+        ],
     )
     st.divider()
+    render_status_ia()
     st.metric("Questões no banco", count_questoes())
     st.caption(str(DB_PATH))
     if st.button("Reimportar banco padrão"):
         n = importar_padrao(regenerar_json=True)
         st.success(f"Importadas {n} questões")
         st.rerun()
-    if st.button("Limpar histórico de respostas"):
-        n = limpar_historico()
+    if st.button("Limpar meu histórico"):
+        n = limpar_historico(usuario_id=usuario_id)
         st.warning(f"Histórico limpo ({n} registros)")
         st.rerun()
 
 apply_theme(tema)
 template = st.session_state.get("plotly_template", "plotly_white")
 tc = st.session_state.get("theme_colors")
+
+if pagina == "Meu perfil":
+    render_perfil(usuario)
+    st.stop()
 
 st.markdown(
     """
@@ -241,7 +297,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-hist = carregar_historico()
+hist = carregar_historico(usuario_id=usuario_id)
 resumo = resumo_geral(hist)
 
 if pagina == "Dashboard":
@@ -289,7 +345,9 @@ elif pagina == "Simulado":
             ano = st.selectbox("Ano de referência", anos) if anos else None
         if st.button("Iniciar", type="primary"):
             try:
-                st.session_state["sessao"] = criar_sessao(modo, disciplina=disc, ano=ano)
+                st.session_state["sessao"] = criar_sessao(
+                    modo, disciplina=disc, ano=ano, usuario_id=usuario_id
+                )
                 st.session_state["resultado"] = None
                 st.session_state["prova_t0"] = time.time()
                 start_timer()
@@ -385,9 +443,10 @@ elif pagina == "Simulado":
             )
         det = pd.DataFrame(resultado["detalhe"])
         st.dataframe(det, width=W, hide_index=True)
+        render_feedback_resultado(resultado.get("detalhe") or [])
         if not det.empty:
             st.plotly_chart(
-                fig_radar_disciplinas(carregar_historico(), template, tc),
+                fig_radar_disciplinas(carregar_historico(usuario_id=usuario_id), template, tc),
                 width=W,
                 key="resultado_radar",
             )
@@ -402,6 +461,7 @@ elif pagina == "Análise":
     if hist.empty:
         st.info("Sem histórico. Conclua um simulado primeiro.")
     else:
+        render_insights(resumo, por_disciplina(hist), top_criticos(hist, 10))
         st.plotly_chart(fig_heatmap_topicos(hist, template, tc), width=W, key="analise_heat")
         st.plotly_chart(fig_radar_disciplinas(hist, template, tc), width=W, key="analise_radar")
         st.plotly_chart(fig_tempo_vs_acerto(hist, template, tc), width=W, key="analise_scatter")
@@ -414,6 +474,7 @@ elif pagina == "Plano de estudo":
     plano = gerar_plano(hist, dias=14, questoes_por_dia=20)
     st.write(f"**Nível geral:** {plano['nivel_geral']}")
     st.write(plano["orientacao"])
+    render_enriquecer_plano(plano)
     pri, cal = plano_para_dataframe(plano)
     st.subheader("Prioridades")
     st.dataframe(pri, width=W, hide_index=True)

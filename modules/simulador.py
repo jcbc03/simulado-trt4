@@ -45,6 +45,7 @@ class SessaoSimulado:
     inicio_questao_ts: float | None = None
     finalizada: bool = False
     metadados: dict[str, Any] = field(default_factory=dict)
+    usuario_id: int | None = None
 
 
 def _rows_to_questoes(rows) -> list[QuestaoSessao]:
@@ -121,6 +122,7 @@ def criar_sessao(
     ano: int | None = None,
     db_path=None,
     seed: int | None = None,
+    usuario_id: int | None = None,
 ) -> SessaoSimulado:
     if seed is not None:
         random.seed(seed)
@@ -152,15 +154,18 @@ def criar_sessao(
                 rows = list(gerais) + list(especificas)
                 random.shuffle(rows)
         elif modo == "erros":
+            filtro_usuario = "AND h.usuario_id = ?" if usuario_id is not None else ""
+            params: tuple = (usuario_id,) if usuario_id is not None else ()
             rows = conn.execute(
-                """
+                f"""
                 SELECT q.* FROM questoes q
                 JOIN historico h ON h.id_questao = q.id
-                WHERE h.correta = 0
+                WHERE h.correta = 0 {filtro_usuario}
                 GROUP BY q.id
                 ORDER BY COUNT(*) DESC, MAX(h.data_hora) DESC
                 LIMIT 30
-                """
+                """,
+                params,
             ).fetchall()
             if not rows:
                 rows = _amostrar(conn, "1=1", (), 15)
@@ -170,7 +175,9 @@ def criar_sessao(
             raise ValueError(f"modo desconhecido: {modo}")
 
     questoes = _rows_to_questoes(rows)
-    return SessaoSimulado(sessao_id=sessao_id, modo=modo, questoes=questoes)
+    return SessaoSimulado(
+        sessao_id=sessao_id, modo=modo, questoes=questoes, usuario_id=usuario_id
+    )
 
 
 def _count(conn) -> int:
@@ -241,8 +248,8 @@ def finalizar(sessao: SessaoSimulado, db_path=None) -> dict[str, Any]:
                 """
                 INSERT INTO historico (
                     id_questao, resposta_usuario, correta, tempo_segundos,
-                    data_hora, sessao_id, modo
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    data_hora, sessao_id, modo, usuario_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     q.id,
@@ -252,6 +259,7 @@ def finalizar(sessao: SessaoSimulado, db_path=None) -> dict[str, Any]:
                     agora,
                     sessao.sessao_id,
                     sessao.modo,
+                    sessao.usuario_id,
                 ),
             )
             detalhe.append(

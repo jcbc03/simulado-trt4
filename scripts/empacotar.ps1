@@ -16,7 +16,7 @@ if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
 $items = @(
-    "app.py", "launcher.py", "requirements.txt", "README.md", "run.bat", "instalar.bat",
+    "app.py", "launcher.py", "requirements.txt", "README.md", "run.bat", "instalar.bat", ".env.example",
     "modules", "data", "assets", "scripts", ".streamlit", "docs"
 )
 foreach ($item in $items) {

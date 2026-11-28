@@ -8,10 +8,18 @@ from modules.db import connect
 from modules.importar_questoes import importar_json
 
 
-def limpar_historico(db_path: Path | None = None) -> int:
+def limpar_historico(db_path: Path | None = None, usuario_id: int | None = None) -> int:
     with connect(db_path) as conn:
-        n = int(conn.execute("SELECT COUNT(*) AS c FROM historico").fetchone()["c"])
-        conn.execute("DELETE FROM historico")
+        if usuario_id is None:
+            n = int(conn.execute("SELECT COUNT(*) AS c FROM historico").fetchone()["c"])
+            conn.execute("DELETE FROM historico")
+        else:
+            n = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS c FROM historico WHERE usuario_id = ?", (usuario_id,)
+                ).fetchone()["c"]
+            )
+            conn.execute("DELETE FROM historico WHERE usuario_id = ?", (usuario_id,))
         conn.commit()
     return n
 
