@@ -24,6 +24,7 @@ from modules.analise import (
 from modules.apresentacao import banca_visivel, fmt_pct, fmt_num, n_em_branco, preparar_tabela
 from modules.auth import eh_master, garantir_master, garantir_usuarios_iniciais
 from modules.cargos import obter_cargo_alvo
+from modules.edital import cargo_edital
 from modules.db import count_questoes, init_db, invalidate_count_questoes_cache, read_sql, usando_postgres
 from modules.historico import format_tempo, limpar_historico
 from modules.importar_questoes import importar_padrao
@@ -439,10 +440,17 @@ elif pagina == "Simulado":
         "Configurar novo simulado",
         expanded=st.session_state["sessao"] is None and not st.session_state.get("resultado"),
     ):
+        modos = ["completo", "disciplina", "prova_antiga", "erros", "revisao"]
+        # Cargo do edital (Téc. Adm): o simulado pelo edital vira o padrão.
+        if cargo_alvo == cargo_edital():
+            modos.insert(0, "edital")
+        else:
+            modos.insert(1, "edital")
         modo = st.selectbox(
             "Modo",
-            ["completo", "disciplina", "prova_antiga", "erros", "revisao"],
+            modos,
             format_func=lambda m: {
+                "edital": "Simulado pelo edital TRT4 2026 (Téc. Adm · 30 gerais + 30 específicas)",
                 "completo": "Simulado completo (60q · peso 1+2)",
                 "disciplina": "Por disciplina",
                 "prova_antiga": "Prova antiga (por ano)",
@@ -461,9 +469,16 @@ elif pagina == "Simulado":
             "Quantidade de questões",
             min_value=1,
             max_value=60,
-            value=15 if modo == "revisao" else 60 if modo == "completo" else 20,
+            value=15 if modo == "revisao" else 60 if modo in ("completo", "edital") else 20,
             step=1,
         )
+        if modo == "edital":
+            st.caption(
+                "Questões reais FCC/TRT4 distribuídas conforme o Edital nº 01/2026 "
+                "(30 gerais peso 1 + 30 específicas peso 2). O edital não fixa o nº por "
+                "disciplina; a divisão é igual dentro de cada bloco. Questões fora do edital "
+                "ou desatualizadas ficam de fora."
+            )
         if st.button("Iniciar", type="primary"):
             try:
                 invalidate_count_questoes_cache()
@@ -511,6 +526,13 @@ elif pagina == "Simulado":
                 respondidas += 1
         st.progress((sess.indice + 1) / total, text=f"Questão {sess.indice + 1} de {total} · {respondidas} respondidas")
         painel_cronometro()
+
+        info_ed = (sess.metadados or {}).get("edital")
+        if info_ed and sess.indice == 0:
+            for aviso in info_ed.get("avisos", []):
+                st.info(aviso)
+        if info_ed and q.cargo and q.cargo != cargo_edital():
+            st.caption(f"Questão de outro cargo ({q.cargo}), usada para completar a disciplina do edital.")
 
         st.caption(
             f"{q.prova_ref or ''} · {q.disciplina} · {q.topico} · peso {q.peso} · "

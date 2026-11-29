@@ -1,0 +1,43 @@
+{
+  "concurso": "TRT da 4ª Região (RS) - Concurso 2026",
+  "edital": "Edital nº 01/2026 de Abertura de Inscrições (publicado no DOU em 22/10/2026)",
+  "banca": "FCC",
+  "cargo": "Técnico Judiciário - Área Administrativa",
+  "codigo_opcao": 19,
+  "data_prova": "2027-01-31",
+  "consultado_em": "2026-11-29",
+  "fontes": [
+    "https://app.parlatorium.com.br/lp-assets/cursos/trt4/edital-trt4-2026.pdf",
+    "https://folha.qconcursos.com/n/concurso-trt-rs-edital-2026",
+    "https://www.trt4.jus.br/portais/trt4/modulos/noticias/51064882"
+  ],
+  "estrutura_oficial": "Item 10.1 do edital: Conhecimentos Gerais 30 questões (peso 1), Conhecimentos Específicos 30 questões (peso 2) e Prova Discursiva-Redação.",
+  "nota_distribuicao": "O edital NÃO fixa o número de questões por disciplina. Dentro de cada bloco (30/30) as questões foram divididas igualmente entre as disciplinas do Anexo II (estimativa ajustável neste arquivo).",
+  "excluir_desatualizadas": true,
+  "disciplinas": [
+    {"nome": "Língua Portuguesa", "bloco": "Conhecimentos Gerais", "peso": 1, "questoes": 6,
+     "banco": [{"disciplina": "Língua Portuguesa"}]},
+    {"nome": "Matemática e Raciocínio Lógico", "bloco": "Conhecimentos Gerais", "peso": 1, "questoes": 6,
+     "banco": [{"disciplina": "Matemática e Raciocínio Lógico"}]},
+    {"nome": "Noções de Legislação", "bloco": "Conhecimentos Gerais", "peso": 1, "questoes": 6,
+     "banco": [{"disciplina": "Noções de Legislação", "topicos": ["Organização judiciária"]}]},
+    {"nome": "Noções de Direitos Humanos", "bloco": "Conhecimentos Gerais", "peso": 1, "questoes": 6,
+     "banco": [{"disciplina": "Noções de Direitos Humanos"}]},
+    {"nome": "Noções de Informática", "bloco": "Conhecimentos Gerais", "peso": 1, "questoes": 6,
+     "banco": [{"disciplina": "Noções de Informática", "excluir_topicos": ["Hardware e conceitos"]}]},
+    {"nome": "Noções de Direito Constitucional", "bloco": "Conhecimentos Específicos", "peso": 2, "questoes": 6,
+     "banco": [{"disciplina": "Direito Constitucional"}]},
+    {"nome": "Noções de Direito Administrativo", "bloco": "Conhecimentos Específicos", "peso": 2, "questoes": 6,
+     "banco": [
+       {"disciplina": "Direito Administrativo"},
+       {"disciplina": "Noções de Legislação", "topicos": ["Servidores públicos", "Legislação geral", "Constituição Federal"]}
+     ]},
+    {"nome": "Noções de Administração Pública", "bloco": "Conhecimentos Específicos", "peso": 2, "questoes": 6,
+     "banco": [{"disciplina": "Administração Pública e Gestão", "excluir_topicos": ["Orçamento público", "Recursos materiais e logística"]}]},
+    {"nome": "Noções de Direito do Trabalho", "bloco": "Conhecimentos Específicos", "peso": 2, "questoes": 6,
+     "banco": [{"disciplina": "Direito do Trabalho"}]},
+    {"nome": "Noções de Direito Processual do Trabalho", "bloco": "Conhecimentos Específicos", "peso": 2, "questoes": 6,
+     "banco": [{"disciplina": "Direito Processual do Trabalho"}]}
+  ],
+  "fora_do_edital": "Qualquer questão cuja disciplina/tópico não esteja mapeada acima (ex.: LGPD/Transparência, Orçamento público, Hardware) ou marcada como desatualizada fica fora do modo edital."
+}

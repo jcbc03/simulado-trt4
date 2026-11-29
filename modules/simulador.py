@@ -195,6 +195,7 @@ def criar_sessao(
     if seed is not None:
         random.seed(seed)
     sessao_id = str(uuid.uuid4())
+    info_edital: dict | None = None
     with connect(db_path) as conn:
         base, bp = _filtro_base(cargo)
 
@@ -249,6 +250,10 @@ def criar_sessao(
                 rows = _amostrar(conn, *W("1=1"), 15)
         elif modo == "revisao":
             rows = _amostrar(conn, *W("1=1"), 15)
+        elif modo == "edital":
+            from modules.edital import montar_simulado_edital
+
+            rows, info_edital = montar_simulado_edital(conn, int(quantidade or 60))
         else:
             raise ValueError(f"modo desconhecido: {modo}")
 
@@ -262,15 +267,22 @@ def criar_sessao(
                 if len(rows) > n:
                     random.shuffle(rows)
                     rows = rows[:n]
-        elif quantidade is not None:
+        elif quantidade is not None and modo != "edital":
             n = max(1, int(quantidade))
             if len(rows) > n:
                 random.shuffle(rows)
                 rows = rows[:n]
 
     questoes = _rows_to_questoes(rows)
+    metadados: dict[str, Any] = {}
+    if info_edital is not None:
+        # No modo edital o peso segue o bloco do edital (gerais 1, específicos 2).
+        for q in questoes:
+            q.peso = info_edital["peso_por_id"].get(q.id, q.peso)
+        metadados["edital"] = {k: v for k, v in info_edital.items() if k != "peso_por_id"}
     return SessaoSimulado(
-        sessao_id=sessao_id, modo=modo, questoes=questoes, usuario_id=usuario_id
+        sessao_id=sessao_id, modo=modo, questoes=questoes, usuario_id=usuario_id,
+        metadados=metadados,
     )
 
 
