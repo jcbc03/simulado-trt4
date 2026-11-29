@@ -443,6 +443,8 @@ def _migrar_colunas_postgres(conn: Any) -> None:
             "alt_html": "INTEGER NOT NULL DEFAULT 0",
             "ativo": "INTEGER NOT NULL DEFAULT 1",
             "cargo": "TEXT DEFAULT 'Técnico Judiciário - Área Administrativa'",
+            "ano": "INTEGER",
+            "disciplina": "TEXT NOT NULL DEFAULT ''",
         }
         for nome, tipo in colunas_questoes.items():
             if nome not in cols:
@@ -467,6 +469,7 @@ def _migrar_colunas_postgres(conn: Any) -> None:
         cols = _colunas_safe(conn, "historico")
         colunas_historico = {
             "usuario_id": "INTEGER",
+            "sessao_id": "TEXT",
         }
         for nome, tipo in colunas_historico.items():
             if nome not in cols:
