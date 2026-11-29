@@ -180,11 +180,21 @@ class _PgConnection:
         return CursorResult([], lastrowid=self.lastrowid, rowcount=result.rowcount)
 
     def executemany(self, sql: str, seq_of_params: Sequence[Sequence[Any]]) -> CursorResult:
-        total = 0
-        for params in seq_of_params:
-            cur = self.execute(sql, params)
-            total += max(cur.rowcount, 0)
-        return CursorResult([], rowcount=total)
+        """Executa em lote (uma chamada ao driver), evitando uma ida ao banco por linha."""
+        from sqlalchemy import text
+
+        lista = list(seq_of_params)
+        if not lista:
+            return CursorResult([], rowcount=0)
+        adaptado = _adapt_sql(sql)
+        sql2 = adaptado
+        binds: list[Any] = []
+        for params in lista:
+            sql2, bind = _bind_params(adaptado, params)
+            binds.append(bind or {})
+        result = self._conn.execute(text(sql2), binds)
+        self.lastrowid = None
+        return CursorResult([], rowcount=max(result.rowcount or 0, 0))
 
     def executescript(self, script: str) -> None:
         raise RuntimeError("executescript só no SQLite; use init_db() para Postgres")

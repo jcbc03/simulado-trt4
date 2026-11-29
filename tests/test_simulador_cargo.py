@@ -130,3 +130,19 @@ def test_modo_disciplina_com_cargo_alvo(init_test_db: Path):
     for q in sessao.questoes:
         assert q.disciplina == "Língua Portuguesa"
         assert q.cargo == "Técnico Judiciário - Área Administrativa"
+
+def test_fallback_nao_usa_questoes_arquivadas(init_test_db: Path):
+    """Sem questões ativas, o fallback por cargo não pode trazer questões arquivadas."""
+    from modules.db import connect
+    from modules.simulador import criar_sessao
+
+    with connect(init_test_db) as conn:
+        conn.execute("UPDATE questoes SET ativo = 0")
+        conn.commit()
+    sessao = criar_sessao(
+        modo="completo",
+        quantidade=10,
+        cargo="Técnico Judiciário - Área Administrativa",
+        db_path=init_test_db,
+    )
+    assert sessao.questoes == []

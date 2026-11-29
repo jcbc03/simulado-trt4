@@ -112,20 +112,18 @@ def _style_fig(fig, template: str = "plotly_white", colors: dict | None = None):
         legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, font=dict(color=font_color)),
     )
 
-    # Estilo dos eixos (cartesianos)
-    if c.get("grid"):
-        fig.update_xaxes(
+    # Estilo dos eixos (cartesianos). Figuras polares (radar) não têm eixos x/y.
+    # Obs.: "titlefont" foi removido no Plotly 6+; usar title=dict(font=...).
+    eh_polar = any(getattr(t, "type", "") in ("scatterpolar", "barpolar", "scatterpolargl") for t in fig.data)
+    if c.get("grid") and not eh_polar:
+        eixo = dict(
             gridcolor=grid_color,
             zerolinecolor=grid_color,
             tickfont=dict(color=font_color),
-            titlefont=dict(color=font_color),
+            title=dict(font=dict(color=font_color)),
         )
-        fig.update_yaxes(
-            gridcolor=grid_color,
-            zerolinecolor=grid_color,
-            tickfont=dict(color=font_color),
-            titlefont=dict(color=font_color),
-        )
+        fig.update_xaxes(**eixo)
+        fig.update_yaxes(**eixo)
 
     # Estilo para gráficos polares (radar)
     fig.update_layout(

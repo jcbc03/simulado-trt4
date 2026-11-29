@@ -141,6 +141,9 @@ def _usuarios(ator: dict[str, Any]) -> None:
 
 def _banco(ator: dict[str, Any]) -> None:
     st.subheader("Questões")
+    msg = st.session_state.pop("admin_banco_msg", None)
+    if msg:
+        st.success(msg)
     st.metric("Questões no banco", count_questoes())
     up = st.file_uploader(
         "Importar JSON ou Excel (não apaga usuários nem histórico)",
@@ -150,7 +153,7 @@ def _banco(ator: dict[str, Any]) -> None:
         try:
             auth.exigir_master(ator)
             n = importar_upload(up)
-            st.success(f"Banco agora com {n} questões.")
+            st.session_state["admin_banco_msg"] = f"Banco agora com {n} questões ativas."
             st.rerun()
         except Exception as e:
             st.error(str(e))
@@ -171,7 +174,9 @@ def _banco(ator: dict[str, Any]) -> None:
                 limpar_historico=False,
                 arquivar=True,
             )
-            st.success(f"Reimportadas {n} questões do banco real.")
+            st.session_state["admin_banco_msg"] = (
+                f"Banco real reimportado: {n} questões ativas."
+            )
             st.rerun()
         except Exception as e:
             st.error(str(e))

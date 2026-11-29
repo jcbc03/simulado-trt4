@@ -24,7 +24,7 @@ from modules.analise import (
 from modules.apresentacao import banca_visivel, fmt_pct, fmt_num, n_em_branco, preparar_tabela
 from modules.auth import eh_master, garantir_master, garantir_usuarios_iniciais
 from modules.cargos import obter_cargo_alvo
-from modules.db import count_questoes, init_db, read_sql
+from modules.db import count_questoes, init_db, invalidate_count_questoes_cache, read_sql, usando_postgres
 from modules.historico import format_tempo, limpar_historico
 from modules.importar_questoes import importar_padrao
 from modules.plano_estudo import gerar_plano, plano_para_dataframe, sugerir_questoes
@@ -67,7 +67,8 @@ def bootstrap() -> None:
     garantir_master()
     garantir_usuarios_iniciais()
     # Só popula questões se o banco estiver vazio — nunca apaga usuarios/historico.
-    # Usa o banco real e arquiva as antigas se houver.
+    # Usa o banco real e reativa as já existentes (importação idempotente).
+    invalidate_count_questoes_cache()  # lê a contagem real, não um valor antigo em cache
     if count_questoes() == 0:
         json_path = ROOT / "data" / "banco_real" / "BANCO_REAL_TRT4.json"
         if not json_path.exists():
@@ -291,7 +292,11 @@ cargo_alvo = obter_cargo_alvo(usuario_id)
 
 with st.sidebar:
     st.markdown("### Simulador TRT4")
-    st.caption("offline · análise por tempo")
+    st.caption(
+        "online · dados salvos na nuvem"
+        if usando_postgres()
+        else "modo local · dados neste computador"
+    )
     st.markdown(
         f"""
         <div class="user-chip">
@@ -389,7 +394,7 @@ st.markdown(
     <div class="hero">
       <span class="badge">TRT4</span>
       <h1>Simulador de Provas TRT4</h1>
-      <p>Treino offline: 30 gerais (peso 1) + 30 específicas (peso 2),
+      <p>Questões reais do TRT4 (FCC): 30 gerais (peso 1) + 30 específicas (peso 2),
       cronômetro por questão, mapa de gargalos e plano de nivelamento personalizado.</p>
     </div>
     """,
@@ -461,25 +466,39 @@ elif pagina == "Simulado":
         )
         if st.button("Iniciar", type="primary"):
             try:
-                cargo_alvo = usuario.get("cargo_alvo") if usuario.get("cargo_alvo") else None
-                st.session_state["sessao"] = criar_sessao(
+                invalidate_count_questoes_cache()
+                if count_questoes() == 0:
+                    raise ValueError(
+                        "O banco de questões está vazio. Peça ao administrador para "
+                        "reimportar o banco real (Admin → Questões → Reimportar banco real)."
+                    )
+                # Mesmo cargo-alvo mostrado na barra lateral e no Perfil.
+                nova = criar_sessao(
                     modo,
                     disciplina=disc,
                     ano=ano,
                     quantidade=int(quantidade),
                     usuario_id=usuario_id,
-                    cargo_alvo=cargo_alvo,
+                    cargo=cargo_alvo,
                 )
+                if not nova.questoes:
+                    raise ValueError(
+                        "Nenhuma questão encontrada para esse filtro. "
+                        "Escolha outro modo, disciplina ou ano."
+                    )
+                st.session_state["sessao"] = nova
                 limpar_estado_ia()
                 st.session_state["resultado"] = None
                 st.session_state["prova_t0"] = time.time()
                 start_timer()
                 st.rerun()
+            except ValueError as e:
+                st.warning(str(e))
             except Exception as e:
                 st.error(str(e))
 
     sess = st.session_state.get("sessao")
-    if sess and not sess.finalizada:
+    if sess and not sess.finalizada and questao_atual(sess) is not None:
         q = questao_atual(sess)
         total = len(sess.questoes)
         chave_resp = f"resp_{sess.sessao_id}_{sess.indice}"

@@ -59,7 +59,9 @@ def importar_json(
     """
     import hashlib
 
-    path = db_path or DB_PATH
+    # db_path=None usa o backend configurado (Postgres se houver DATABASE_URL).
+    # Antes usava DB_PATH aqui, o que forçava SQLite local mesmo em produção.
+    path = db_path
     init_db(path)
     apagar_q = limpar if limpar_questoes is None else limpar_questoes
     apagar_h = limpar or limpar_historico
@@ -84,15 +86,15 @@ def importar_json(
             conn.execute("UPDATE questoes SET ativo = 0")
 
         # Buscar enunciados já existentes para deduplicação (ativo OU inativo)
-        # Chave: (hash do enunciado, cargo) - uma por cargo
-        existentes = set()
+        # Chave: (hash do enunciado, cargo) -> valores exatos gravados no banco
+        existentes: dict[str, tuple[str, str]] = {}
         for row in conn.execute("SELECT enunciado, cargo FROM questoes"):
-            enunciado = (row["enunciado"] or "").strip()
-            cargo = row["cargo"] or ""
-            h = hashlib.md5((enunciado + "|" + cargo).encode("utf-8")).hexdigest()
-            existentes.add(h)
+            enunciado_db = row["enunciado"] or ""
+            cargo_db = row["cargo"] or ""
+            h = hashlib.md5((enunciado_db.strip() + "|" + cargo_db).encode("utf-8")).hexdigest()
+            existentes.setdefault(h, (enunciado_db, cargo_db))
 
-        sql = """
+        sql_insert = """
             INSERT INTO questoes (
                 enunciado, alt_a, alt_b, alt_c, alt_d, alt_e, gabarito,
                 disciplina, topico, subtopico, dificuldade, ano, banca,
@@ -100,71 +102,70 @@ def importar_json(
                 orgao, numero_questao, caderno_tipo, codigo_caderno, prova_id, bloco,
                 grupo_id, desatualizada, desatualizada_motivo, gabarito_fonte, alt_html, ativo
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-            ON CONFLICT(enunciado, cargo) DO UPDATE SET
-                alt_a=excluded.alt_a, alt_b=excluded.alt_b, alt_c=excluded.alt_c,
-                alt_d=excluded.alt_d, alt_e=excluded.alt_e, gabarito=excluded.gabarito,
-                disciplina=excluded.disciplina, topico=excluded.topico,
-                subtopico=excluded.subtopico, dificuldade=excluded.dificuldade,
-                ano=excluded.ano, banca=excluded.banca,
-                tempo_medio_esperado=excluded.tempo_medio_esperado,
-                peso=excluded.peso, prova_ref=excluded.prova_ref,
-                cargo=excluded.cargo, orgao=excluded.orgao,
-                numero_questao=excluded.numero_questao,
-                caderno_tipo=excluded.caderno_tipo, codigo_caderno=excluded.codigo_caderno,
-                prova_id=excluded.prova_id, bloco=excluded.bloco,
-                grupo_id=excluded.grupo_id, desatualizada=excluded.desatualizada,
-                desatualizada_motivo=excluded.desatualizada_motivo,
-                gabarito_fonte=excluded.gabarito_fonte, alt_html=excluded.alt_html,
-                ativo=1
         """
-        # Adicionar constraint unique se não existir
-        try:
-            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_questoes_enunciado_cargo ON questoes(enunciado, cargo)")
-        except Exception:
-            pass
+        # Questão já existente: reativa e atualiza metadados (sem duplicar).
+        sql_update = """
+            UPDATE questoes SET
+                alt_a = ?, alt_b = ?, alt_c = ?, alt_d = ?, alt_e = ?, gabarito = ?,
+                disciplina = ?, topico = ?, subtopico = ?, dificuldade = ?, ano = ?, banca = ?,
+                tempo_medio_esperado = ?, peso = ?, prova_ref = ?,
+                orgao = ?, numero_questao = ?, caderno_tipo = ?, codigo_caderno = ?,
+                prova_id = ?, bloco = ?, grupo_id = ?, desatualizada = ?,
+                desatualizada_motivo = ?, gabarito_fonte = ?, alt_html = ?, ativo = 1
+            WHERE enunciado = ? AND cargo = ?
+        """
 
         novos = 0
+        reativadas = 0
+        lote_update: list[tuple] = []
+        lote_insert: list[tuple] = []
         for item in itens:
             enunciado = (item["enunciado"] or "").strip()
             cargo = item.get("cargo", "Técnico Judiciário - Área Administrativa") or ""
             h = hashlib.md5((enunciado + "|" + cargo).encode("utf-8")).hexdigest()
-            if h in existentes:
-                continue  # já existe (mesmo enunciado + cargo), pula
-            conn.execute(
-                sql,
-                (
-                    enunciado,
-                    item.get("alt_a", ""),
-                    item.get("alt_b", ""),
-                    item.get("alt_c", ""),
-                    item.get("alt_d", ""),
-                    item.get("alt_e", ""),
-                    item.get("gabarito", "").upper(),
-                    item.get("disciplina", ""),
-                    item.get("topico", ""),
-                    item.get("subtopico") or item.get("topico", ""),
-                    int(item.get("dificuldade", 2)),
-                    int(item.get("ano", 0)) or None,
-                    item.get("banca", ""),
-                    int(item.get("tempo_medio_esperado", 90)),
-                    int(item.get("peso", 1)),
-                    item.get("prova_ref"),
-                    cargo,
-                    item.get("orgao"),
-                    item.get("numero_questao"),
-                    item.get("caderno_tipo"),
-                    item.get("codigo_caderno"),
-                    item.get("prova_id"),
-                    item.get("bloco"),
-                    item.get("grupo_id"),
-                    1 if item.get("desatualizada") else 0,
-                    item.get("desatualizada_motivo"),
-                    item.get("gabarito_fonte"),
-                    _tem_html(item),
-                ),
+            dados = (
+                item.get("alt_a", ""),
+                item.get("alt_b", ""),
+                item.get("alt_c", ""),
+                item.get("alt_d", ""),
+                item.get("alt_e", ""),
+                (item.get("gabarito") or "").upper(),
+                item.get("disciplina", ""),
+                item.get("topico", ""),
+                item.get("subtopico") or item.get("topico", ""),
+                int(item.get("dificuldade", 2)),
+                int(item.get("ano") or 0) or None,
+                item.get("banca", ""),
+                int(item.get("tempo_medio_esperado", 90)),
+                int(item.get("peso", 1)),
+                item.get("prova_ref"),
             )
-            existentes.add(h)
+            extras = (
+                item.get("orgao"),
+                item.get("numero_questao"),
+                item.get("caderno_tipo"),
+                item.get("codigo_caderno"),
+                item.get("prova_id"),
+                item.get("bloco"),
+                item.get("grupo_id"),
+                1 if item.get("desatualizada") else 0,
+                item.get("desatualizada_motivo"),
+                item.get("gabarito_fonte"),
+                int(bool(_tem_html(item))),
+            )
+            if h in existentes:
+                enunciado_db, cargo_db = existentes[h]
+                lote_update.append(dados + extras + (enunciado_db, cargo_db))
+                reativadas += 1
+                continue
+            lote_insert.append((enunciado,) + dados + (cargo,) + extras)
+            existentes[h] = (enunciado, cargo)
             novos += 1
+        # Em lote: no Postgres remoto, uma ida ao banco por questão deixaria o boot muito lento.
+        if lote_update:
+            conn.executemany(sql_update, lote_update)
+        if lote_insert:
+            conn.executemany(sql_insert, lote_insert)
         _upsert_topicos(conn)
         conn.commit()
         invalidate_count_questoes_cache()

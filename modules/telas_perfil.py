@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from modules import auth
+from modules.cargos import obter_cargo_alvo
 from modules.simulador import listar_cargos
 from modules.telas_auth import iniciais
 
@@ -138,25 +139,23 @@ def _aba_cargo_alvo(perfil: dict) -> None:
     _mostrar_flash("cargo_alvo")
 
     st.caption(
-        "Selecione seu cargo-alvo para filtrar simulados para questões desse cargo. "
-        "Deixe vazio para usar todas as questões."
+        "Selecione seu cargo-alvo para filtrar os simulados para questões desse cargo."
     )
 
     cargos = listar_cargos()
-    opcoes = [""] + cargos
-    atual = perfil.get("cargo_alvo") or ""
-    try:
-        idx = opcoes.index(atual)
-    except ValueError:
-        idx = 0
+    # Mesmo valor efetivo usado na barra lateral e no simulado.
+    atual = obter_cargo_alvo(perfil["id"])
+    opcoes = list(cargos)
+    if atual not in opcoes:
+        opcoes.insert(0, atual)
+    idx = opcoes.index(atual)
 
     with st.form("form_cargo_alvo", border=False):
         cargo = st.selectbox(
             "Cargo-alvo",
             opcoes,
             index=idx,
-            format_func=lambda c: c if c else "— (todos os cargos)",
-            help="Simulados priorizarão questões deste cargo. Se houver poucas, usa todas.",
+            help="Simulados usam questões deste cargo. Se não houver nenhuma, usa todas.",
         )
         salvar = st.form_submit_button("Salvar cargo-alvo", type="primary", width="stretch")
 

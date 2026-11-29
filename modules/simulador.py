@@ -255,7 +255,8 @@ def criar_sessao(
         rows = list(rows)
         # Fallback: se não há questões para o cargo, usa todas
         if not rows and cargo:
-            rows = _amostrar(conn, "1=1", (), 60)
+            # Fallback só entre questões ativas (nunca usa questões arquivadas).
+            rows = _amostrar(conn, *_filtro_base(None), 60)
             if quantidade is not None:
                 n = max(1, int(quantidade))
                 if len(rows) > n:
