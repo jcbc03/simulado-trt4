@@ -350,20 +350,8 @@ with st.sidebar:
     if pagina != st.query_params.get("pagina"):
         st.query_params["pagina"] = pagina
         st.session_state["_pagina_url"] = pagina
-    if st.session_state.get("_fechou_sidebar") != pagina:
-        st.session_state["_fechou_sidebar"] = pagina
-        components.html(
-            """
-            <script>
-            const w = window.parent;
-            if (w.innerWidth < 900) {
-              const btn = w.document.querySelector('[data-testid="stSidebarCollapseButton"]');
-              if (btn) btn.click();
-            }
-            </script>
-            """,
-            height=0,
-        )
+    # Sidebar state management - no auto-collapse on mobile
+    # Streamlit'''s hamburger menu handles mobile sidebar toggle automatically
     st.divider()
     render_status_ia()
     st.metric("Questões no banco", count_questoes())

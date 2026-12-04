@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Newsreader:opsz,wght@6..72,600;6..72,700&display=swap');
+﻿@import url('https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Newsreader:opsz,wght@6..72,600;6..72,700&display=swap');
 
 /* Tokens neutros; apply_theme() sobrescreve no :root a cada run. */
 :root {
@@ -39,7 +39,7 @@ html, body, [class*="css"], .stApp, .stMarkdown, .stText {
   font-family: var(--font-sans) !important;
 }
 
-/* ——— Estrutura ——— */
+/* â€”â€”â€” Estrutura â€”â€”â€” */
 .stApp {
   background: var(--app-bg) !important;
   color: var(--text) !important;
@@ -112,42 +112,46 @@ div[data-testid="stRadio"] label p, div[data-testid="stRadio"] label span {
     width: 100% !important;
     box-sizing: border-box;
   }
-
-  /* Mobile: prevent sidebar from covering content on very small screens */
-  @media (max-width: 480px) {
-    section[data-testid="stSidebar"] {
-      position: fixed !important;
-      z-index: 9999 !important;
-      background: var(--sidebar-bg) !important;
-      border-right: 1px solid var(--border) !important;
-      height: 100vh !important;
-      overflow-y: auto !important;
-    }
-
-    .stApp [data-testid="stMainBlockContainer"] {
-      padding-left: 0 !important;
-    }
+  /* Mobile: ensure sidebar is accessible via Streamlit'"'"'s hamburger menu */
+  section[data-testid="stSidebar"] {
+    position: fixed !important;
+    z-index: 9999 !important;
+    background: var(--sidebar-bg) !important;
+    border-right: 1px solid var(--border) !important;
+    height: 100vh !important;
+    overflow-y: auto !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 280px !important;
+    max-width: 85vw !important;
+    transform: translateX(-100%) !important;
+    transition: transform 0.3s ease !important;
   }
 
-  /* Mobile: ensure buttons are touch-friendly */
-  .stButton > button {
-    min-height: 3rem !important;
-    font-size: 1rem !important;
-    padding: 0.75rem 1rem !important;
+  section[data-testid="stSidebar"][aria-expanded="true"] {
+    transform: translateX(0) !important;
   }
 
-  /* Mobile: prevent text overflow in cards/chips */
-  .stMarkdown, .stCaption, .stText, p, span, label {
-    overflow-wrap: anywhere;
-    word-wrap: break-word;
+  .stApp [data-testid="stMainBlockContainer"] {
+    padding-left: 0 !important;
   }
 
-  /* Mobile: responsive dataframes */
-  [data-testid="stDataFrameResizable"] {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+  /* Ensure hamburger menu button is visible on mobile */
+  [data-testid="stSidebarCollapseButton"] {
+    display: flex !important;
+    position: fixed !important;
+    top: 0.5rem !important;
+    left: 0.5rem !important;
+    z-index: 10000 !important;
+    background: var(--surface) !important;
+    border: 1px solid var(--border-strong) !important;
+    border-radius: var(--radius-sm) !important;
+    padding: 0.5rem !important;
+    box-shadow: var(--shadow) !important;
   }
-}
+
+  /* Mobile: ensure sidebar is accessible via Streamlit's hamburger menu */
+  
 
 section[data-testid="stSidebar"] {
   background: var(--sidebar-bg) !important;
@@ -166,7 +170,7 @@ section[data-testid="stSidebar"] {
 [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
 [data-testid="stSidebar"] small { color: var(--text-muted) !important; }
 
-/* ——— Tipografia ——— */
+/* â€”â€”â€” Tipografia â€”â€”â€” */
 .stApp h1, .stApp h2, .stApp h3, .stApp h4 { color: var(--text) !important; }
 
 .hero {
@@ -211,7 +215,7 @@ section[data-testid="stSidebar"] {
   color: var(--accent-ink);
 }
 
-/* ——— Cards e conteúdo ——— */
+/* â€”â€”â€” Cards e conteÃºdo â€”â€”â€” */
 .questao-box {
   border-radius: var(--radius);
   padding: 1.2rem 1.3rem;
@@ -253,7 +257,7 @@ div[data-baseweb="select"] > div,
 .stRadio label, .stCheckbox label, label, .stMarkdown, .stCaption { color: var(--text) !important; }
 .stCaption, [data-testid="stCaptionContainer"] { color: var(--text-muted) !important; }
 
-/* ——— Botões ——— */
+/* â€”â€”â€” BotÃµes â€”â€”â€” */
 .stButton > button {
   border-radius: var(--radius-sm) !important;
   font-weight: 600 !important;
@@ -275,7 +279,7 @@ div[data-baseweb="select"] > div,
   border: 1px solid var(--border-strong) !important;
 }
 
-/* ——— Tabelas, alertas, progresso ——— */
+/* â€”â€”â€” Tabelas, alertas, progresso â€”â€”â€” */
 [data-testid="stDataFrame"],
 [data-testid="stTable"],
 [data-testid="stDataFrameResizable"] {
@@ -308,12 +312,12 @@ hr { border-color: var(--border) !important; }
   font-size: 0 !important;
 }
 [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"]::after {
-  content: "Arraste o arquivo ou clique para escolher. JSON ou Excel, até 200 MB.";
+  content: "Arraste o arquivo ou clique para escolher. JSON ou Excel, atÃ© 200 MB.";
   font-size: 0.9rem;
   color: var(--text-muted);
 }
 
-/* ——— Autenticação ——— */
+/* â€”â€”â€” AutenticaÃ§Ã£o â€”â€”â€” */
 .user-chip {
   display: flex;
   align-items: center;
@@ -344,7 +348,7 @@ hr { border-color: var(--border) !important; }
   color: var(--accent-ink) !important;
 }
 
-/* Versão grande usada no topo da página Meu perfil */
+/* VersÃ£o grande usada no topo da pÃ¡gina Meu perfil */
 .user-chip-lg {
   padding: 0.9rem 1rem;
   margin-bottom: 1rem;
@@ -396,7 +400,7 @@ hr { border-color: var(--border) !important; }
 
 .stApp [data-testid="stForm"] { border: none !important; padding: 0.35rem 0 0; }
 
-/* ——— Gráficos ——— */
+/* â€”â€”â€” GrÃ¡ficos â€”â€”â€” */
 [data-testid="stPlotlyChart"] {
   border-radius: var(--radius);
   overflow: hidden;
@@ -404,3 +408,4 @@ hr { border-color: var(--border) !important; }
   border: 1px solid var(--border);
   padding: 0.35rem;
 }
+
